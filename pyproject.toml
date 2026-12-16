@@ -1,0 +1,25 @@
+[project]
+name = "bookhopper"
+version = "0.1.0"
+description = "Import Kindle books into Calibre, remove DRM with the DeDRM plugin, and convert to EPUB or CBZ"
+requires-python = ">=3.10"
+dependencies = ["PySide6>=6.5"]
+
+[project.optional-dependencies]
+test = ["pytest"]
+
+[project.gui-scripts]
+bookhopper = "bookhopper.__main__:main"
+
+[build-system]
+requires = ["setuptools>=64"]
+build-backend = "setuptools.build_meta"
+
+[tool.setuptools]
+packages = ["bookhopper"]
+
+[tool.setuptools.package-data]
+bookhopper = ["assets/*.svg"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

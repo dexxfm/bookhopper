@@ -1,0 +1,7 @@
+#!/usr/bin/env python3
+import sys
+from pathlib import Path
+p = Path(sys.argv[1])
+print(f"Title               : {p.stem.replace('_', ' ').title()}")
+print("Author(s)           : Meta Author [Author, Meta]")
+print("Tags                : Fiction, Classics")

@@ -1,0 +1,75 @@
+"""User settings. Plain dataclass so the pipeline can be tested without Qt."""
+from __future__ import annotations
+
+import json
+import os
+import sys
+from dataclasses import asdict, dataclass, field, fields
+from pathlib import Path
+
+
+def default_kindle_dir() -> str:
+    home = Path.home()
+    if sys.platform == "darwin":
+        mac = (home / "Library/Containers/com.amazon.Kindle/Data/Library/"
+               "Application Support/Kindle/My Kindle Content")
+        if mac.exists():
+            return str(mac)
+    return str(home / "Documents" / "My Kindle Content")
+
+
+def default_library() -> str:
+    return str(Path.home() / "Calibre Library")
+
+
+@dataclass
+class Settings:
+    # Where to find calibredb / ebook-convert. Empty = PATH + the usual install folders.
+    calibre_bin: str = ""
+    library: str = field(default_factory=default_library)
+    libraries: list[str] = field(default_factory=list)
+    kindle_dir: str = field(default_factory=default_kindle_dir)
+    output_dir: str = field(default_factory=lambda: str(Path.home() / "Converted"))
+    name_template: str = "{author}/{title}.{ext}"
+
+    # Pipeline stages
+    remove_drm: bool = True        # import through calibredb so the DeDRM plugin runs
+    convert: bool = True
+    add_to_library: bool = True
+    keep_originals: bool = False   # keep the decrypted KFX/AZW in the library record
+    save_copy: bool = True         # also write the converted file to output_dir
+
+    output_mode: str = "auto"      # auto | epub | cbz
+    cbz_plugin_name: str = "CBZ Output"
+    epub_options: str = ""
+    cbz_options: str = ""
+    comic_keywords: list[str] = field(
+        default_factory=lambda: ["comic", "comics", "manga", "graphic novel", "manhwa"])
+    comic_image_ratio: float = 0.85
+    workers: int = 2
+
+    def all_libraries(self) -> list[str]:
+        libs = [self.library] + [x for x in self.libraries if x != self.library]
+        return [x for x in libs if x]
+
+    def to_json(self) -> str:
+        return json.dumps(asdict(self))
+
+    @classmethod
+    def from_json(cls, text: str | None) -> "Settings":
+        s = cls()
+        if not text:
+            return s
+        try:
+            data = json.loads(text)
+        except ValueError:
+            return s
+        known = {f.name for f in fields(cls)}
+        for k, v in data.items():
+            if k in known:
+                setattr(s, k, v)
+        return s
+
+
+def expand(p: str) -> Path:
+    return Path(os.path.expandvars(os.path.expanduser(p)))

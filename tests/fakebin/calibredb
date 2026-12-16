@@ -1,0 +1,65 @@
+#!/usr/bin/env python3
+"""Fake calibredb for tests. Keeps a tiny JSON 'library' and pretends DeDRM ran on import:
+files whose bytes start with LOCKED become DECRYPTED, unless the name contains 'nokey'."""
+import json, shutil, sys
+from pathlib import Path
+
+args = sys.argv[1:]
+lib = Path(args[args.index("--with-library") + 1])
+args = [a for i, a in enumerate(args) if a != "--with-library" and (i == 0 or args[i - 1] != "--with-library")]
+cmd, rest = args[0], args[1:]
+lib.mkdir(parents=True, exist_ok=True)
+dbf = lib / "db.json"
+db = json.loads(dbf.read_text()) if dbf.exists() else {"next": 1, "books": {}}
+if (lib / "LOCK").exists():
+    print("Another calibre program such as calibre-server or the main calibre program is running.")
+    sys.exit(1)
+
+def save():
+    dbf.write_text(json.dumps(db))
+
+def store(book_id, src):
+    src = Path(src)
+    d = lib / str(book_id)
+    d.mkdir(exist_ok=True)
+    ext = ".kfx-zip" if src.name.endswith(".azw") else src.suffix
+    dest = d / ("book" + ext)
+    data = src.read_bytes()
+    if data.startswith(b"LOCKED") and "nokey" not in src.name:
+        data = b"DECRYPTED" + data[6:]
+    dest.write_bytes(data)
+    return str(dest)
+
+if cmd == "add":
+    src = Path(rest[-1])
+    title = src.stem.split(".")[0].replace("_", " ")
+    if any(b["title"] == title for b in db["books"].values()):
+        print("The following books were not added as they already exist in the database")
+        sys.exit(0)
+    i = db["next"]; db["next"] += 1
+    tags = ["Comics"] if "comic" in src.name.lower() else []
+    db["books"][str(i)] = {"id": i, "title": title, "authors": "Test Author",
+                           "tags": tags, "series": "", "series_index": 1.0,
+                           "formats": [store(i, src)]}
+    save()
+    print(f"Added book ids: {i}")
+elif cmd == "list":
+    i = rest[rest.index("--search") + 1].split(":")[1]
+    print(json.dumps([db["books"][i]] if i in db["books"] else []))
+elif cmd == "add_format":
+    i, f = rest[0], rest[1]
+    d = lib / i
+    dest = d / Path(f).name
+    shutil.copy(f, dest)
+    db["books"][i]["formats"].append(str(dest))
+    save()
+elif cmd == "remove_format":
+    i, fmt = rest[0], rest[1].lower()
+    b = db["books"][i]
+    b["formats"] = [p for p in b["formats"] if not p.lower().endswith("." + fmt)]
+    save()
+elif cmd == "remove":
+    db["books"].pop(rest[0], None)
+    save()
+else:
+    print("unknown command", cmd); sys.exit(2)
