@@ -12,6 +12,25 @@ build_mod = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(build_mod)
 
 
+def _option_names() -> list[str]:
+    tree = ast.parse((PLUGIN / "__init__.py").read_text(encoding="utf-8"))
+    return [kw.value.value for node in ast.walk(tree) if isinstance(node, ast.Call)
+            and getattr(node.func, "id", "") == "OptionRecommendation"
+            for kw in node.keywords if kw.arg == "name"]
+
+
+def test_options_page_matches_plugin_options():
+    """The Convert-dialog page needs an opt_<name> widget for every option, and no extras."""
+    tree = ast.parse((PLUGIN / "widget.py").read_text(encoding="utf-8"))
+    page = next(ast.literal_eval(n.value) for n in tree.body
+                if isinstance(n, ast.Assign) and n.targets[0].id == "OPTIONS")
+    source = (PLUGIN / "widget.py").read_text(encoding="utf-8")
+    assert sorted(page) == sorted(_option_names())
+    for name in page:
+        assert name.startswith("cbz_")
+        assert f"opt_{name}" in source or "'opt_' + name" in source
+
+
 def _plugin_class() -> dict:
     tree = ast.parse((PLUGIN / "__init__.py").read_text(encoding="utf-8"))
     cls = next(n for n in tree.body if isinstance(n, ast.ClassDef))
@@ -38,5 +57,5 @@ def test_build_puts_files_at_zip_root(tmp_path):
     out = build_mod.build(tmp_path)
     with zipfile.ZipFile(out) as z:
         names = sorted(z.namelist())
-    assert names == ["__init__.py", "plugin-import-name-cbz_output.txt"]
+    assert names == ["__init__.py", "plugin-import-name-cbz_output.txt", "widget.py"]
     assert build_mod.plugin_version() == ".".join(map(str, _plugin_class()["version"]))
