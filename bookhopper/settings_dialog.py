@@ -2,13 +2,14 @@
 from __future__ import annotations
 
 import copy
+from pathlib import Path
 
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (QCheckBox, QDialog, QDialogButtonBox, QDoubleSpinBox, QFileDialog,
                                QFormLayout, QGroupBox, QHBoxLayout, QLabel, QLineEdit,
                                QPushButton, QScrollArea, QSpinBox, QVBoxLayout, QWidget)
 
-from . import calibre, theme
+from . import calibre, plugins, theme
 from .config import Settings
 
 
@@ -22,12 +23,15 @@ def _row(*widgets) -> QWidget:
 
 
 class SettingsDialog(QDialog):
-    def __init__(self, settings: Settings, tools: dict, plugins: dict, recheck, parent=None):
+    def __init__(self, settings: Settings, tools: dict, plugin_status: dict, recheck, install,
+                 parent=None):
         super().__init__(parent)
         self.setWindowTitle("Settings")
-        self.resize(760, 780)
+        self.resize(820, 860)
         self.s = copy.deepcopy(settings)
         self._recheck = recheck
+        self._install = install
+        self._status: dict = {}
 
         body = QWidget()
         col = QVBoxLayout(body)
@@ -37,7 +41,7 @@ class SettingsDialog(QDialog):
         g = QGroupBox("Tools && plugins")
         f = QFormLayout(g)
         self.bin = QLineEdit(self.s.calibre_bin)
-        self.bin.setPlaceholderText("Auto-detect (PATH and the usual install folders)")
+        self.bin.setPlaceholderText(r"Auto-detect (PATH, C:\Program Files\Calibre2, ...)")
         browse = QPushButton("Browse")
         browse.clicked.connect(self._browse_bin)
         f.addRow("Calibre folder", _row(self.bin, browse))
@@ -48,16 +52,45 @@ class SettingsDialog(QDialog):
             lab.setTextInteractionFlags(Qt.TextSelectableByMouse)
             self.tool_labels[name] = lab
             f.addRow(name, lab)
-        self.cbz_name = QLineEdit(self.s.cbz_plugin_name)
-        f.addRow("CBZ plugin name", self.cbz_name)
-        self.plugin_labels: dict[str, QLabel] = {}
-        for key in ("DeDRM", "KFX Input", "cbz"):
-            lab = QLabel()
-            self.plugin_labels[key] = lab
-            f.addRow({"cbz": "CBZ output plugin"}.get(key, key), lab)
-        btn = QPushButton("Re-check tools")
+        btn = QPushButton("Re-check tools and plugins")
         btn.clicked.connect(self._do_recheck)
         f.addRow("", btn)
+        col.addWidget(g)
+
+        # Plugins: where each zip is, whether Calibre has it, and an Install button
+        g = QGroupBox("Calibre plugins")
+        f = QFormLayout(g)
+        intro = QLabel("Found automatically in Calibre's plugin folder, next to the Calibre "
+                       "program folder (and Calibre Portable's \u201cCalibre Settings\u201d), "
+                       "and in Downloads. Browse to a plugin's .zip if it is somewhere else.")
+        intro.setWordWrap(True)
+        intro.setObjectName("muted")
+        f.addRow(intro)
+        self.cbz_name = QLineEdit(self.s.cbz_plugin_name)
+        f.addRow("CBZ plugin name", self.cbz_name)
+        self.plugin_rows: dict[str, tuple[QLineEdit, QLabel, QPushButton]] = {}
+        self._auto_paths: dict[str, str] = {}
+        for key, (name, _files) in plugins.KNOWN.items():
+            edit = QLineEdit(self.s.plugin_paths.get(key, ""))
+            edit.setObjectName("mono")
+            edit.setPlaceholderText("Not found: browse to the plugin's .zip")
+            edit.editingFinished.connect(self._do_recheck)
+            browse_btn = QPushButton("Browse")
+            browse_btn.clicked.connect(lambda _=False, k=key: self._browse_plugin(k))
+            status = QLabel()
+            status.setObjectName("muted")
+            install = QPushButton("Install")
+            install.clicked.connect(lambda _=False, k=key: self._do_install(k))
+            self.plugin_rows[key] = (edit, status, install)
+            label = "CBZ Output" if key == "cbz" else name
+            f.addRow(label, _row(edit, browse_btn))
+            install.setMinimumWidth(110)
+            line = QWidget()
+            lay = QHBoxLayout(line)
+            lay.setContentsMargins(0, 0, 0, 0)
+            lay.addWidget(status, 1)
+            lay.addWidget(install)
+            f.addRow("", line)
         col.addWidget(g)
 
         # DRM keys
@@ -87,7 +120,7 @@ class SettingsDialog(QDialog):
         f.addRow("EPUB options", self.epub_opts)
         self.cbz_opts = QLineEdit(self.s.cbz_options)
         self.cbz_opts.setObjectName("mono")
-        self.cbz_opts.setPlaceholderText("Extra ebook-convert options for your CBZ plugin")
+        self.cbz_opts.setPlaceholderText("e.g. --cbz-image-format jpeg --cbz-max-height 2400 --cbz-comicinfo")
         f.addRow("CBZ options", self.cbz_opts)
         self.workers = QSpinBox()
         self.workers.setRange(1, 8)
@@ -130,21 +163,68 @@ class SettingsDialog(QDialog):
         outer.addWidget(scroll)
         outer.addWidget(buttons)
 
-        self.show_tools(tools, plugins)
+        self.show_tools(tools, plugin_status)
         self._preview()
 
     # -- helpers -----------------------------------------------------------------
-    def show_tools(self, tools: dict, plugins: dict):
+    def show_tools(self, tools: dict, plugin_status: dict):
         for name, lab in self.tool_labels.items():
             path = tools.get(name)
             lab.setText(path or "not found")
             lab.setStyleSheet(f"color: {theme.MUTED if path else theme.ERR}")
-        for key, lab in self.plugin_labels.items():
-            state = plugins.get(key)
-            text, color = {True: ("✓ Installed", theme.OK), False: ("Not installed", theme.WARN),
-                           None: ("Checking…", theme.MUTED)}[state]
-            lab.setText(text)
-            lab.setStyleSheet(f"color: {color}")
+        self._status = plugin_status
+        have_customize = bool(tools.get("calibre-customize"))
+        for key, (edit, lab, install) in self.plugin_rows.items():
+            st = plugin_status.get(key)
+            if st is None:
+                lab.setText("Checking\u2026")
+                install.setEnabled(False)
+                continue
+            found = st.path is not None and st.path.exists()
+            auto = "" if key in self.s.plugin_paths else (str(st.path) if found else "")
+            # Show the found location unless the person typed their own.
+            if edit.text() in ("", self._auto_paths.get(key, "")):
+                edit.setText(auto)
+                self._auto_paths[key] = auto
+            color = {True: theme.OK, False: theme.WARN, None: theme.MUTED}[st.ok]
+            where = ""
+            if st.path is not None and not found:
+                where = " (that file doesn't exist)"
+            lab.setText(f'<span style="color:{color}">{st.summary()}</span>{where}')
+            install.setText("Reinstall" if st.installed else "Install")
+            install.setEnabled(have_customize and found and st.checked)
+
+    def current_plugin_paths(self) -> dict[str, str]:
+        """Paths the person chose by hand (auto-detected ones are left out)."""
+        out = {}
+        for key, (edit, _lab, _btn) in self.plugin_rows.items():
+            text = edit.text().strip()
+            if text and text != self._auto_paths.get(key, ""):
+                out[key] = text
+        return out
+
+    def _browse_plugin(self, key: str):
+        edit = self.plugin_rows[key][0]
+        start = str(Path(edit.text()).parent) if edit.text() else str(Path.home() / "Downloads")
+        f, _ = QFileDialog.getOpenFileName(self, "Plugin zip", start, "Calibre plugin (*.zip)")
+        if f:
+            edit.setText(f)
+            self._do_recheck()
+
+    def _do_install(self, key: str):
+        st = self._status.get(key)
+        if st is None or st.path is None:
+            return
+        for _edit, _lab, btn in self.plugin_rows.values():
+            btn.setEnabled(False)
+        self.plugin_rows[key][1].setText("Installing\u2026")
+        self._install(key, st.path, self)
+
+    def install_finished(self, key: str, ok: bool, output: str):
+        if not ok:
+            last = output.strip().splitlines()[-1:] or ["no output"]
+            self.plugin_rows[key][1].setText(
+                f'<span style="color:{theme.ERR}">Install failed: {last[0][:120]}</span>')
 
     def _do_recheck(self):
         self._recheck(self.bin.text().strip(), self.cbz_name.text().strip(), self)
@@ -169,6 +249,7 @@ class SettingsDialog(QDialog):
         s = self.s
         s.calibre_bin = self.bin.text().strip()
         s.cbz_plugin_name = self.cbz_name.text().strip() or "CBZ Output"
+        s.plugin_paths = self.current_plugin_paths()
         s.comic_keywords = [k.strip() for k in self.keywords.text().split(",") if k.strip()]
         s.comic_image_ratio = self.ratio.value()
         s.epub_options = self.epub_opts.text().strip()

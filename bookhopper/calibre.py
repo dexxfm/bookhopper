@@ -36,12 +36,6 @@ def find_tools(bin_dir: str = "") -> dict[str, str | None]:
     return found
 
 
-def has_plugin(customize_list_output: str, name: str) -> bool:
-    """`calibre-customize -l` prints one plugin per line as `Name (1, 2, 3) ...`."""
-    pat = re.compile(r"^\s*" + re.escape(name) + r"\s*\(", re.IGNORECASE | re.MULTILINE)
-    return bool(pat.search(customize_list_output))
-
-
 _ADDED = re.compile(r"Added book ids?:\s*([\d,\s]+)", re.IGNORECASE)
 
 

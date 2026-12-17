@@ -41,6 +41,8 @@ class Settings:
 
     output_mode: str = "auto"      # auto | epub | cbz
     cbz_plugin_name: str = "CBZ Output"
+    # Where each plugin's zip is, when it isn't found on its own: {"DeDRM": "C:/.../DeDRM_plugin.zip"}
+    plugin_paths: dict[str, str] = field(default_factory=dict)
     epub_options: str = ""
     cbz_options: str = ""
     comic_keywords: list[str] = field(

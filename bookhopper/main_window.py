@@ -1,6 +1,7 @@
 """The main window: sources and stages on the left, the queue in the middle, details on the right."""
 from __future__ import annotations
 
+import copy
 import html
 from pathlib import Path
 
@@ -11,7 +12,7 @@ from PySide6.QtWidgets import (QAbstractItemView, QCheckBox, QComboBox, QFileDia
                                QPlainTextEdit, QPushButton, QSizePolicy, QTableView, QToolBar,
                                QVBoxLayout, QWidget)
 
-from . import calibre, detect, theme
+from . import calibre, detect, plugins, theme
 from .config import Settings, expand
 from .models import ATTENTION, DONE, FAILED, QUEUED, RUNNING, STAGES, STOPPED, Book
 from .queue_model import STATUS, QueueModel, StatusDelegate
@@ -81,6 +82,8 @@ class MainWindow(QMainWindow):
         self.done_keys: set[str] = set(self.store.value("done", [], list) or [])
         self.tools: dict = {}
         self.plugins: dict = {"DeDRM": None, "KFX Input": None, "cbz": None}
+        self.plugin_status: dict[str, plugins.Status] = {}
+        self._install_proc: QProcess | None = None
         self._dialog: SettingsDialog | None = None
         self._check_proc: QProcess | None = None
 
@@ -355,7 +358,8 @@ class MainWindow(QMainWindow):
         self._update_counts()
 
     def open_settings(self):
-        dlg = SettingsDialog(self.settings, self.tools, self.plugins, self.check_tools, self)
+        dlg = SettingsDialog(self.settings, self.tools, self.plugin_status, self.check_tools,
+                             self.install_plugin, self)
         self._dialog = dlg
         if dlg.exec():
             self.settings = dlg.result_settings()
@@ -364,15 +368,17 @@ class MainWindow(QMainWindow):
             self._update_counts()
         self._dialog = None
 
-    def check_tools(self, bin_dir: str, cbz_name: str, _dialog=None):
-        """Find the Calibre tools, then ask calibre-customize which plugins are installed."""
+    def check_tools(self, bin_dir: str, cbz_name: str, dialog=None):
+        """Find the Calibre tools and plugin zips, then ask calibre-customize what's installed."""
+        probe = copy.deepcopy(self.settings)
+        probe.calibre_bin, probe.cbz_plugin_name = bin_dir, cbz_name or "CBZ Output"
+        if dialog is not None:
+            probe.plugin_paths = dialog.current_plugin_paths()
         self.tools = calibre.find_tools(bin_dir)
-        self.plugins = {"DeDRM": None, "KFX Input": None, "cbz": None}
-        self._refresh_tool_status()
+        self._set_plugin_status(plugins.statuses(probe, None))
         exe = self.tools.get("calibre-customize")
         if not exe:
-            self.plugins = {k: False for k in self.plugins}
-            self._refresh_tool_status()
+            self._set_plugin_status(plugins.statuses(probe, ""))
             return
         self._stop_check()
         proc = QProcess(self)
@@ -384,16 +390,46 @@ class MainWindow(QMainWindow):
                 return
             self._check_proc = None
             out = bytes(proc.readAllStandardOutput()).decode("utf-8", "replace")
-            self.plugins = {
-                "DeDRM": calibre.has_plugin(out, "DeDRM"),
-                "KFX Input": calibre.has_plugin(out, "KFX Input"),
-                "cbz": calibre.has_plugin(out, cbz_name or "CBZ Output"),
-            }
-            self._refresh_tool_status()
+            self._set_plugin_status(plugins.statuses(probe, out))
             proc.deleteLater()
 
         proc.finished.connect(done)
         proc.start(exe, ["-l"])
+
+    def _set_plugin_status(self, status: dict):
+        self.plugin_status = status
+        self.plugins = {k: st.ok for k, st in status.items()}
+        self._refresh_tool_status()
+
+    def install_plugin(self, key: str, path: Path, dialog=None):
+        """Install a plugin zip (or source folder) with calibre-customize, then check again."""
+        exe = self.tools.get("calibre-customize")
+        if not exe or self._install_proc is not None:
+            return
+        args = plugins.install_args(path)
+        self.log(f"$ calibre-customize {' '.join(args)}", "cmd")
+        proc = QProcess(self)
+        proc.setProcessChannelMode(QProcess.MergedChannels)
+        self._install_proc = proc
+
+        def done(code, _status):
+            self._install_proc = None
+            out = bytes(proc.readAllStandardOutput()).decode("utf-8", "replace").strip()
+            for line in out.splitlines()[-3:]:
+                self.log("    " + line, "out")
+            if code == 0:
+                self.log("Plugin installed. Restart Calibre if it is open.", "info")
+            else:
+                self.log(f"Installing the plugin failed (exit {code})", "error")
+            proc.deleteLater()
+            if dialog is not None:
+                dialog.install_finished(key, code == 0, out)
+                self.check_tools(dialog.bin.text().strip(), dialog.cbz_name.text().strip(), dialog)
+            else:
+                self.check_tools(self.settings.calibre_bin, self.settings.cbz_plugin_name)
+
+        proc.finished.connect(done)
+        proc.start(exe, args)
 
     def _stop_check(self):
         proc, self._check_proc = self._check_proc, None
@@ -408,13 +444,15 @@ class MainWindow(QMainWindow):
             self.tool_status[key].setText(f'<span style="color:{mark[1]}">{mark[0]}</span>&nbsp; {html.escape(text)}')
         missing = [k for k in ("calibredb", "ebook-convert") if not self.tools.get(k)]
         put("calibre", not missing, "Calibre found" if not missing else f"Missing: {', '.join(missing)}")
-        names = {"DeDRM": "DeDRM plugin", "KFX Input": "KFX Input plugin",
-                 "cbz": f"{self.settings.cbz_plugin_name} plugin"}
-        for key, name in names.items():
-            state = self.plugins.get(key)
-            put(key, state, f"{name} " + {True: "installed", False: "not found", None: "…"}[state])
+        for key in ("DeDRM", "KFX Input", "cbz"):
+            st = self.plugin_status.get(key)
+            if st is None:
+                put(key, None, "Checking plugins\u2026")
+                continue
+            put(key, st.ok, f"{st.name} plugin {st.summary()}")
+            self.tool_status[key].setToolTip(str(st.path) if st.path else "")
         if self._dialog is not None:
-            self._dialog.show_tools(self.tools, self.plugins)
+            self._dialog.show_tools(self.tools, self.plugin_status)
 
     # ---- adding books ---------------------------------------------------------
     def _show_source(self):
@@ -491,12 +529,17 @@ class MainWindow(QMainWindow):
         if not self.tools.get("calibredb") or not self.tools.get("ebook-convert"):
             self.log("Calibre tools not found. Set the Calibre folder in Settings.", "error")
             return
-        if s.remove_drm and self.plugins.get("DeDRM") is False:
-            self.log("DeDRM plugin not found: books with DRM will stop at Convert", "warn")
-        if any(b.source_fmt.startswith("KFX") for b in books) and self.plugins.get("KFX Input") is False:
-            self.log("KFX Input plugin not found: KFX books can't be converted", "warn")
-        if s.output_mode != "epub" and self.plugins.get("cbz") is False:
-            self.log(f"{s.cbz_plugin_name} plugin not found: CBZ output will fail", "warn")
+        def warn(key, effect):
+            st = self.plugin_status.get(key)
+            if st is not None and st.ok is False:
+                hint = " (found it: install it from Settings)" if st.path and st.path.exists() else ""
+                self.log(f"{st.name} plugin {st.summary()}{hint}: {effect}", "warn")
+        if s.remove_drm:
+            warn("DeDRM", "books with DRM will stop at Convert")
+        if any(b.source_fmt.startswith("KFX") for b in books):
+            warn("KFX Input", "KFX books can't be converted")
+        if s.output_mode != "epub":
+            warn("cbz", "CBZ output will fail")
         self.manager.run(books, s, self.tools)
         self._update_counts()
 
@@ -633,6 +676,8 @@ class MainWindow(QMainWindow):
 
     def closeEvent(self, e):
         self._stop_check()
+        if self._install_proc is not None:
+            self._install_proc.waitForFinished(10000)
         self.manager.stop()
         self.manager.cleanup()
         self.save_settings()

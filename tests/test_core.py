@@ -24,11 +24,22 @@ def test_progress_and_errors():
     assert calibre.is_library_locked("Another calibre program such as calibre-server ...")
 
 
-def test_has_plugin():
-    out = "User plugins:\n  DeDRM (10, 0, 9) - Removes DRM\n  KFX Input (2, 17, 1) - KFX\n"
-    assert calibre.has_plugin(out, "DeDRM")
-    assert calibre.has_plugin(out, "kfx input")
-    assert not calibre.has_plugin(out, "CBZ Output")
+REAL_LIST = """Type                  Name                                                  Version        Disabled       Site Customization
+
+Conversion output     CBZ Output                                            (1, 1, 0)      False          
+\t Extracts page images from a book, in reading order, and packages them as a CBZ comic archive.
+
+File type             DeDRM                                                 (10, 0, 9)     True           
+\t Removes DRM from Amazon Kindle, Adobe Adept and more.
+"""
+
+
+def test_parse_customize_list_real_format():
+    from bookhopper.plugins import parse_customize_list
+    rows = parse_customize_list(REAL_LIST)
+    assert set(rows) == {"cbz output", "dedrm"}
+    assert (rows["cbz output"].version, rows["cbz output"].disabled) == ("1.1.0", False)
+    assert rows["dedrm"].disabled is True
 
 
 def test_render_template():

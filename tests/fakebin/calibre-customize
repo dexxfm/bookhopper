@@ -1,5 +1,34 @@
 #!/usr/bin/env python3
-print("User plugins:")
-print("  DeDRM (10, 0, 9) - Removes DRM from Amazon Kindle, Adobe Adept ...")
-print("  KFX Input (2, 17, 1) - Convert Amazon KFX format e-books")
-print("  CBZ Output (1, 0, 0) - Write comics as CBZ")
+"""Fake calibre-customize. Prints the same table real calibre 7 prints for `-l`.
+
+Installed plugins are remembered in $CALIBRE_CONFIG_DIRECTORY/fake-plugins.json when that
+variable is set (starting empty); otherwise DeDRM, KFX Input and CBZ Output are installed."""
+import json, os, re, sys, zipfile
+from pathlib import Path
+
+cfg = os.environ.get("CALIBRE_CONFIG_DIRECTORY")
+state = Path(cfg) / "fake-plugins.json" if cfg else None
+default = {"DeDRM": ["File type", "10, 0, 9"], "KFX Input": ["Conversion input", "2, 17, 1"],
+           "CBZ Output": ["Conversion output", "1, 1, 0"]}
+plugins = (json.loads(state.read_text()) if state and state.exists() else ({} if state else default))
+args = sys.argv[1:]
+if args[:1] == ["-l"]:
+    print("Type                  Name                                                  Version        Disabled       Site Customization")
+    print()
+    for name, (kind, ver) in plugins.items():
+        print(f"{kind:<22}{name:<54}({ver}){'':<6}False          ")
+        print(f"\t {name} does things")
+        print()
+elif args[:1] in (["-a"], ["-b"]):
+    p = Path(args[1])
+    text = (p / "__init__.py").read_text() if p.is_dir() else zipfile.ZipFile(p).read("__init__.py").decode()
+    m = re.search(r"^\s*(?:PLUGIN_NAME|name)\s*=\s*['\"]([^'\"]+)", text, re.M)
+    if not m:
+        print("Not a valid plugin"); sys.exit(1)
+    plugins[m.group(1)] = ["File type", "1, 0, 0"]
+    if state:
+        state.parent.mkdir(parents=True, exist_ok=True)
+        state.write_text(json.dumps(plugins))
+    print(f"Plugin added: {m.group(1)} (1, 0, 0)")
+else:
+    print("usage"); sys.exit(2)

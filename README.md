@@ -57,6 +57,52 @@ calibre-customize -a "dist/CBZ Output.zip"
 Restart Calibre after installing. When you change the plugin, bump `version` in its
 `__init__.py` so Calibre picks up the new copy.
 
+### CBZ options
+
+The plugin adds a **CBZ output** page to Calibre's Convert dialog. The same options work as
+`ebook-convert` flags, and in Bookhopper's Settings → CBZ options. With every option at its
+default, pages are copied byte for byte, as in version 1.0.
+
+| Option | Flag | Default | What it does |
+|---|---|---|---|
+| Image format | `--cbz-image-format keep\|jpeg\|png` | `keep` | Re-encode pages. `keep` copies them unless they must be resized or grayscaled |
+| JPEG quality | `--cbz-jpeg-quality 1-100` | `90` | Used whenever pages are saved as JPEG |
+| Max page width | `--cbz-max-width PX` | `0` (no limit) | Shrinks wider pages, keeping the aspect ratio. Never enlarges |
+| Max page height | `--cbz-max-height PX` | `0` (no limit) | Shrinks taller pages, keeping the aspect ratio. Never enlarges |
+| Grayscale | `--cbz-grayscale` | off | For e-ink readers; also smaller files |
+| Include cover | `--cbz-include-cover` | off | Puts the cover first if it isn't already a page |
+| ComicInfo.xml | `--cbz-comicinfo` | off | Title, series and number, writer, publisher, language, year, page count, for comic readers and servers such as Komga and Kavita |
+
+For example:
+
+```bash
+ebook-convert book.kfx-zip book.cbz --cbz-image-format jpeg --cbz-max-height 2400 --cbz-comicinfo
+```
+
+Pages are written to the archive in reading order (`00.jpg`, `01.jpg`, …), so readers that go
+by archive order rather than sorting names also get them right.
+
+## Where Bookhopper looks for plugins
+
+Settings → Calibre plugins shows, for DeDRM, KFX Input and CBZ Output, where the plugin's zip is
+and whether Calibre has it installed (from `calibre-customize -l`, which also shows if one is
+disabled). If a zip is found but not installed, **Install** runs `calibre-customize -a` on it.
+
+Calibre itself keeps installed plugins as `<settings folder>/plugins/<Plugin Name>.zip`, apart
+from the programs. Bookhopper looks, in order, in:
+
+1. `CALIBRE_CONFIG_DIRECTORY`, if set
+2. the Calibre program folder from Settings, and the usual ones (`C:\Program Files\Calibre2`,
+   `/Applications/calibre.app/Contents/MacOS`, `/opt/calibre`), each with `plugins\` under it
+   and a sibling `Calibre Settings\plugins` (Calibre Portable's layout)
+3. Calibre's standard settings folder: `%APPDATA%\calibre\plugins` on Windows,
+   `~/Library/Preferences/calibre/plugins` on a Mac, `~/.config/calibre/plugins` on Linux
+4. `Downloads`, and `Downloads/*DeDRM*/` for an unzipped DeDRM release (`DeDRM_plugin.zip`)
+5. for CBZ Output, this repo's `calibre-plugin/cbz_output`
+
+A zip only counts if the plugin name inside it matches. If yours is somewhere else, browse to it;
+that path is saved.
+
 ## How it works
 
 Each book goes through up to four stages. You can turn each one on or off in the left panel.
@@ -94,6 +140,7 @@ once" in Settings).
 bookhopper/
   config.py           settings dataclass (saved with QSettings)
   calibre.py          finding the tools, parsing their output, file-name templates
+  plugins.py          finding plugin zips, reading `calibre-customize -l`
   detect.py           scanning folders, sniffing format and DRM, comic or book
   pipeline.py         the steps for one book, as a generator (no Qt, unit-tested)
   runner.py           runs those steps with QProcess; per-library lock; worker pool
@@ -102,11 +149,13 @@ bookhopper/
   settings_dialog.py  settings
   theme.py            dark theme
 calibre-plugin/
-  cbz_output/         the CBZ Output Calibre plugin
+  cbz_output/         the CBZ Output Calibre plugin (widget.py is its Convert-dialog page)
   build.py            packs it into dist/CBZ Output.zip
 tests/
   test_core.py        parsing, detection and every pipeline path with fake results
-  test_plugin.py      the plugin's name and format, and the zip build
+  test_plugin.py      the plugin's name, format and options page, and the zip build
+  test_plugins.py     finding plugin zips (Calibre2, Portable, Downloads, settings folder)
+  test_real_calibre.py  the whole pipeline on a real Calibre (skipped if it isn't installed)
   test_gui.py         the real window and QProcess pipeline against fake Calibre tools
   fakebin/            stand-ins for calibredb, ebook-convert, ebook-meta, calibre-customize
 ```
@@ -117,12 +166,16 @@ Run the tests:
 QT_QPA_PLATFORM=offscreen python -m pytest
 ```
 
-## Not tested yet against real Calibre
+## Tested so far
 
-The tests use fake Calibre tools that print what the real ones print, as far as I know. Things to
-check on a real setup:
+`tests/test_real_calibre.py` runs the pipeline on a real Calibre (7.6, Linux): `calibredb add`,
+`list`, `add_format` and `remove_format`, and `ebook-convert` to EPUB and, through the CBZ Output
+plugin, to CBZ, including the plugin's options and its Convert-dialog page. It uses its own
+Calibre settings folder, so it never changes your real Calibre.
 
-- that `calibredb add` on a Kindle for PC `.azw` (KFX) file gets decrypted and stored as KFX-ZIP
-- the exact `calibre-customize -l` line for your CBZ plugin (the check matches `Name (`)
-- the comic/book image heuristic on your real files
-- DRM-error wording from `ebook-convert` (matched on `DRMError` / "locked by DRM")
+Not tested yet, because it needs your books and Windows:
+
+- `calibredb add` on a Kindle for PC `.azw` (KFX) file with DeDRM and KFX Input installed
+- the comic/book image check on your real files
+- the DRM-error wording from `ebook-convert` (matched on `DRMError` / "locked by DRM")
+- the Windows plugin locations (the search order is covered by tests with fake folders)

@@ -3,24 +3,13 @@ import json
 import os
 from pathlib import Path
 
-import pytest
-
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 from PySide6.QtCore import QEventLoop, QSettings, QTimer  # noqa: E402
-from PySide6.QtWidgets import QApplication  # noqa: E402
 
-from bookhopper import theme  # noqa: E402
 from bookhopper.config import Settings  # noqa: E402
 from bookhopper.main_window import MainWindow  # noqa: E402
 
 FAKEBIN = str(Path(__file__).parent / "fakebin")
-
-
-@pytest.fixture(scope="module")
-def app():
-    a = QApplication.instance() or QApplication([])
-    theme.apply(a)
-    return a
 
 
 def wait_until(cond, timeout=15000):
@@ -124,4 +113,40 @@ def test_screenshot(app, tmp_path):
     out = os.environ.get("BOOKHOPPER_SHOT")
     if out:
         w.grab().save(out)
+    w.close()
+
+
+def test_install_plugin_from_settings(app, tmp_path, monkeypatch):
+    """A DeDRM zip in Downloads shows as found-not-installed; Install makes it installed."""
+    import zipfile as zf
+    from bookhopper.settings_dialog import SettingsDialog
+    home = tmp_path / "home"
+    dl = home / "Downloads" / "DeDRM_tools_10.0.9"
+    dl.mkdir(parents=True)
+    with zf.ZipFile(dl / "DeDRM_plugin.zip", "w") as z:
+        z.writestr("__init__.py", 'PLUGIN_NAME = "DeDRM"\n__version__ = "10.0.9"\n')
+    monkeypatch.setenv("HOME", str(home))
+    monkeypatch.setenv("CALIBRE_CONFIG_DIRECTORY", str(tmp_path / "cfg"))  # fake starts with nothing installed
+
+    w = make_window(tmp_path)
+    wait_until(lambda: w.plugin_status.get("DeDRM") and w.plugin_status["DeDRM"].checked)
+    assert w.plugin_status["DeDRM"].summary() == "found, not installed"
+    assert "found, not installed" in w.tool_status["DeDRM"].text()
+
+    dlg = SettingsDialog(w.settings, w.tools, w.plugin_status, w.check_tools, w.install_plugin, w)
+    w._dialog = dlg
+    dlg.show()
+    edit, status, install = dlg.plugin_rows["DeDRM"]
+    assert edit.text().endswith("DeDRM_plugin.zip") and install.isEnabled()
+    install.click()
+    wait_until(lambda: w.plugin_status["DeDRM"].installed is not None)
+    assert "installed" in status.text()
+    assert dlg.current_plugin_paths() == {}          # found automatically, nothing to save
+    shot = os.environ.get("BOOKHOPPER_SETTINGS_SHOT")
+    if shot:
+        dlg.resize(820, 1000)
+        app.processEvents()
+        dlg.grab().save(shot)
+    dlg.close()
+    w._dialog = None
     w.close()
