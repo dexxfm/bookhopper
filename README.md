@@ -15,7 +15,7 @@ the result to your Calibre library.
   - **DeDRM** (noDRM fork), only needed if you want the app to remove DRM. Its keys are set up in
     Calibre: Preferences → Plugins → DeDRM → Customize plugin.
   - **KFX Input**, to read KFX books
-  - **Your CBZ output plugin**. Its name is set in Settings; the default is `CBZ Output`.
+  - **CBZ Output**, included in this repo under `calibre-plugin/` (see below)
 
 ## Run it
 
@@ -30,6 +30,32 @@ python -m bookhopper
 If Calibre isn't on your PATH or in its usual install folder, set the Calibre folder in Settings.
 **Close Calibre before running** (or pick a library it doesn't have open), because `calibredb`
 refuses to write to a library the Calibre app is using. The app tells you when that happens.
+
+## The CBZ Output plugin
+
+Calibre has no CBZ output format of its own. `calibre-plugin/cbz_output/` is a Calibre plugin that
+adds one: it pulls each page image out of the book in reading order (the spine, falling back to
+manifest order) and zips them into a `.cbz`. Once it's installed, both the Calibre Convert dialog
+and `ebook-convert book.kfx-zip out.cbz` can write CBZ, and Bookhopper uses it for comics.
+
+Install it from the folder (also the quickest way to try an edit):
+
+```bash
+calibre-customize -b calibre-plugin/cbz_output
+```
+
+Or build the zip Calibre installs and share:
+
+```bash
+python calibre-plugin/build.py
+```
+
+```bash
+calibre-customize -a "dist/CBZ Output.zip"
+```
+
+Restart Calibre after installing. When you change the plugin, bump `version` in its
+`__init__.py` so Calibre picks up the new copy.
 
 ## How it works
 
@@ -75,8 +101,12 @@ bookhopper/
   main_window.py      the window
   settings_dialog.py  settings
   theme.py            dark theme
+calibre-plugin/
+  cbz_output/         the CBZ Output Calibre plugin
+  build.py            packs it into dist/CBZ Output.zip
 tests/
   test_core.py        parsing, detection and every pipeline path with fake results
+  test_plugin.py      the plugin's name and format, and the zip build
   test_gui.py         the real window and QProcess pipeline against fake Calibre tools
   fakebin/            stand-ins for calibredb, ebook-convert, ebook-meta, calibre-customize
 ```
