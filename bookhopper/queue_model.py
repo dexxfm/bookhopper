@@ -6,6 +6,7 @@ from PySide6.QtGui import QColor, QFont, QPainter
 from PySide6.QtWidgets import QStyledItemDelegate
 
 from . import theme
+from .config import cbz_args
 from .models import RUNNING, Book
 
 COLUMNS = ("Title", "Author", "Source", "Type", "DRM", "Output", "Status")
@@ -49,6 +50,9 @@ class QueueModel(QAbstractTableModel):
                 return b.kind_reason or None
             if col == TITLE:
                 return str(b.path)
+            if col == OUTPUT and b.cbz_options is not None:
+                flags = " ".join(cbz_args(None, b.cbz_options)) or "plugin defaults"
+                return f"CBZ with this book's own options: {flags}"
         if role == Qt.ForegroundRole:
             if col == STATUS:
                 return QColor(theme.STATUS_COLORS.get(b.status, theme.MUTED))
@@ -79,7 +83,8 @@ class QueueModel(QAbstractTableModel):
             fmt = b.output_fmt or b.output_override or ("" if self.output_mode == "auto" else self.output_mode)
             if not fmt:
                 fmt = {"comic": "cbz", "book": "epub"}.get(b.kind, "auto")
-            return fmt.upper() if fmt != "auto" else "Auto"
+            text = fmt.upper() if fmt != "auto" else "Auto"
+            return text + "*" if b.cbz_options is not None and text == "CBZ" else text
         if col == STATUS:
             if b.status == RUNNING:
                 return b.message or "Running"

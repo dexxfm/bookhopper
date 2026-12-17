@@ -253,3 +253,18 @@ def test_plan_passes_cbz_controls_then_extra_flags(tmp_path):
     assert conv.args[1].endswith(".cbz")
     assert conv.args[2:] == ["--cbz-image-format", "png", "--cbz-include-cover", "--verbose"]
     assert status == DONE
+
+
+def test_plan_uses_books_own_cbz_options(tmp_path):
+    b, s, listing = _setup(tmp_path, cbz_image_format="png", cbz_include_cover=True,
+                           cbz_options="--verbose")
+    b.output_override = "cbz"
+    b.cbz_options = {"cbz_grayscale": True, "cbz_max_height": 1200}   # missing keys = plugin defaults
+    status, cmds, _ = drive(plan(b, s, "/scratch"), {
+        "add": Result(0, "Added book ids: 1"), "list": listing,
+        "ebook-convert": _convert_ok, "add_format": Result(0, ""), "remove_format": Result(0, ""),
+    })
+    conv = next(c for c in cmds if c.tool == "ebook-convert")
+    # The book's options replace the Settings controls; extra flags from Settings still apply.
+    assert conv.args[2:] == ["--cbz-max-height", "1200", "--cbz-grayscale", "--verbose"]
+    assert status == DONE

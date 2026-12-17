@@ -92,15 +92,24 @@ CBZ_OPTION_DEFAULTS = {
 CBZ_OPTIONS_SINCE = (1, 1, 0)   # first CBZ Output version with these options
 
 
-def cbz_args(s: "Settings") -> list[str]:
+def cbz_values(s: "Settings", overrides: dict | None = None) -> dict:
+    """The CBZ options to use: a book's own (overrides) if it has them, else the settings'."""
+    if overrides is not None:
+        return {k: overrides.get(k, d) for k, d in CBZ_OPTION_DEFAULTS.items()}
+    return {k: getattr(s, k, d) for k, d in CBZ_OPTION_DEFAULTS.items()}
+
+
+def cbz_args(s: "Settings", overrides: dict | None = None) -> list[str]:
     """ebook-convert flags for the CBZ options that differ from the plugin's defaults.
 
+    `overrides` is a book's own CBZ options, which replace the settings' when given.
     Leaving defaults out keeps commands short and keeps them working with CBZ Output 1.0,
     which has no options.
     """
     args: list[str] = []
+    values = cbz_values(s, overrides)
     for name, default in CBZ_OPTION_DEFAULTS.items():
-        value = getattr(s, name, default)
+        value = values[name]
         if value == default:
             continue
         flag = "--" + name.replace("_", "-")

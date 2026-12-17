@@ -131,7 +131,7 @@ def plan(book: Book, s: Settings, scratch_library: str):
     try:
         out = staging / f"{calibre.safe_component(book.title, 80)}.{fmt}"
         if fmt == "cbz":
-            extra = cbz_args(s) + shlex.split(s.cbz_options)
+            extra = cbz_args(s, book.cbz_options) + shlex.split(s.cbz_options)
         else:
             extra = shlex.split(s.epub_options)
         r = yield Cmd("ebook-convert", [str(convert_input), str(out), *extra], progress=True)

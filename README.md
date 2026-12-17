@@ -65,6 +65,12 @@ The plugin adds a **CBZ output** page to Calibre's Convert dialog. The same opti
 sent, so the defaults also work with CBZ Output 1.0), and "Extra flags" takes anything else.
 With every option at its default, pages are copied byte for byte, as in version 1.0.
 
+One book can have its own CBZ options: choose **CBZ, custom options** in its Output dropdown
+(details panel or right-click → Output as). The controls appear under the dropdown, filled in
+from Settings; changing them affects only that book, and the queue shows its output as `CBZ*`
+(hover for the flags). Extra flags from Settings still apply. Right-click several books →
+Output as → CBZ, custom options copies the selected book's options to all of them.
+
 | Option | Flag | Default | What it does |
 |---|---|---|---|
 | Image format | `--cbz-image-format keep\|jpeg\|png` | `keep` | Re-encode pages. `keep` copies them unless they must be resized or grayscaled |
@@ -124,7 +130,7 @@ app closes, and only the converted file is kept, in the output folder.
 - 10 or more embedded images make up at least 85% of the file's bytes.
 
 Otherwise it becomes an EPUB. You can override the format per book in the details panel, or for
-several books from the right-click menu.
+several books from the right-click menu, and give a book its own CBZ options there.
 
 **When something goes wrong:**
 - *DRM still present*: DeDRM had no matching key. The locked copy is removed from the library (it

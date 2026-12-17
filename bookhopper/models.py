@@ -24,6 +24,7 @@ class Book:
     kind: str = ""                  # comic | book | "" (not decided yet)
     kind_reason: str = ""
     output_override: str = ""       # "" = follow the global setting, else epub | cbz
+    cbz_options: dict | None = None  # this book's own CBZ options (None = use Settings')
     output_fmt: str = ""            # what this run produced / will produce
     status: str = QUEUED
     message: str = ""

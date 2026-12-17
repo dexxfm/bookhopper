@@ -9,17 +9,27 @@ from PySide6.QtCore import QProcess, QSettings, Qt, QTime, QUrl, Signal
 from PySide6.QtGui import QAction, QDesktopServices, QGuiApplication, QKeySequence
 from PySide6.QtWidgets import (QAbstractItemView, QCheckBox, QComboBox, QFileDialog, QFrame,
                                QHBoxLayout, QHeaderView, QLabel, QMainWindow, QMenu,
-                               QPlainTextEdit, QPushButton, QSizePolicy, QTableView, QToolBar,
+                               QPlainTextEdit, QPushButton, QScrollArea, QSizePolicy, QTableView,
+                               QToolBar,
                                QVBoxLayout, QWidget)
 
 from . import calibre, detect, plugins, theme
-from .config import CBZ_OPTIONS_SINCE, Settings, cbz_args, expand
+from .cbz_widget import CbzOptions
+from .config import CBZ_OPTIONS_SINCE, Settings, cbz_args, cbz_values, expand
 from .models import ATTENTION, DONE, FAILED, QUEUED, RUNNING, STAGES, STOPPED, Book
 from .queue_model import STATUS, QueueModel, StatusDelegate
 from .runner import Manager
 from .settings_dialog import SettingsDialog
 
 RUNNABLE = {QUEUED, STOPPED, FAILED, ATTENTION}
+CUSTOM = "cbz-custom"
+OUTPUT_CHOICES = [("Follow setting", ""), ("EPUB", "epub"), ("CBZ", "cbz"),
+                  ("CBZ, custom options", CUSTOM)]
+
+
+def output_choice(b: Book) -> str:
+    """The Output dropdown's value for a book."""
+    return CUSTOM if b.cbz_options is not None else b.output_override
 ADD_LIBRARY = "Add library…"
 
 
@@ -265,7 +275,16 @@ class MainWindow(QMainWindow):
         ins = QFrame()
         ins.setObjectName("inspector")
         ins.setFixedWidth(310)
-        v = QVBoxLayout(ins)
+        outer = QVBoxLayout(ins)
+        outer.setContentsMargins(0, 0, 0, 0)
+        scroll = QScrollArea()
+        scroll.setWidgetResizable(True)
+        scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        scroll.setStyleSheet("QScrollArea, QScrollArea > QWidget > QWidget { background: transparent; }")
+        outer.addWidget(scroll)
+        body = QWidget()
+        scroll.setWidget(body)
+        v = QVBoxLayout(body)
         v.setContentsMargins(20, 20, 20, 20)
         v.setSpacing(6)
         self.i_title = QLabel()
@@ -298,10 +317,33 @@ class MainWindow(QMainWindow):
         v.addSpacing(16)
         v.addWidget(section("Output for this item"))
         self.i_fmt = QComboBox()
-        for text, val in [("Follow setting", ""), ("EPUB", "epub"), ("CBZ", "cbz")]:
+        for text, val in OUTPUT_CHOICES:
             self.i_fmt.addItem(text, val)
+        self.i_fmt.setToolTip("\u201cCBZ, custom options\u201d gives this book its own CBZ "
+                              "settings instead of the ones in Settings.")
         self.i_fmt.activated.connect(self._override_changed)
         v.addWidget(self.i_fmt)
+
+        # This book's own CBZ options, shown for "CBZ, custom options"
+        self.i_cbz_box = QFrame()
+        self.i_cbz_box.setStyleSheet(f"QFrame#cbzbox {{ border: 1px solid {theme.LINE}; border-radius: 8px; }}")
+        self.i_cbz_box.setObjectName("cbzbox")
+        cb = QVBoxLayout(self.i_cbz_box)
+        cb.setContentsMargins(10, 10, 10, 10)
+        self.i_cbz = CbzOptions(compact=True)
+        self.i_cbz.changed.connect(self._book_cbz_changed)
+        cb.addWidget(self.i_cbz)
+        self.i_cbz_flags = muted()
+        self.i_cbz_flags.setObjectName("mono")
+        self.i_cbz_flags.setStyleSheet(f"color: {theme.MUTED}")
+        cb.addWidget(self.i_cbz_flags)
+        reset = QPushButton("Copy from Settings")
+        reset.setToolTip("Start again from the CBZ options in Settings")
+        reset.clicked.connect(lambda: self.i_cbz.set_values(cbz_values(self.settings)))
+        cb.addWidget(reset)
+        self.i_cbz_box.hide()
+        v.addWidget(self.i_cbz_box)
+        self._showing = False
         self.i_out = QLabel()
         self.i_out.setObjectName("mono")
         self.i_out.setWordWrap(True)
@@ -541,7 +583,7 @@ class MainWindow(QMainWindow):
         if s.output_mode != "epub":
             warn("cbz", "CBZ output will fail")
             st = self.plugin_status.get("cbz")
-            if (cbz_args(s) and st is not None and st.installed is not None
+            if (any(cbz_args(s, b.cbz_options) for b in books) and st is not None and st.installed is not None
                     and plugins.version_tuple(st.installed.version) < CBZ_OPTIONS_SINCE):
                 self.log(f"CBZ Output {st.installed.version} has no options, so CBZ conversions with "
                          "the options set in Settings will fail. Reinstall it from Settings.", "warn")
@@ -580,6 +622,7 @@ class MainWindow(QMainWindow):
         for w in (self.i_fmt, self.i_show, self.i_retry):
             w.setEnabled(enabled)
         if b is None:
+            self.i_cbz_box.hide()
             self.i_title.setText("No book selected")
             self.i_author.setText("")
             self.i_meta.setText("Add books, then pick one to see its details.")
@@ -614,8 +657,16 @@ class MainWindow(QMainWindow):
                 note = f"{note}  {b.progress}%".strip()
             n.setText(note)
         self.i_reason.setText(f"Type: {b.kind} — {b.kind_reason}" if b.kind_reason else "")
-        self.i_fmt.setCurrentIndex(max(0, self.i_fmt.findData(b.output_override)))
+        self.i_fmt.setCurrentIndex(max(0, self.i_fmt.findData(output_choice(b))))
         self.i_fmt.setEnabled(b.status != RUNNING)
+        custom = b.cbz_options is not None
+        self.i_cbz_box.setVisible(custom)
+        self.i_cbz_box.setEnabled(b.status != RUNNING)
+        if custom:
+            self._showing = True
+            self.i_cbz.set_values(b.cbz_options)
+            self._showing = False
+            self._show_cbz_flags(b)
         self.i_retry.setEnabled(b.status != RUNNING)
         self.i_retry.setText("Run again" if b.status in (DONE, FAILED, ATTENTION) else "Run this book")
         self.i_out.setText(f"→ {b.output_path}" if b.output_path else "")
@@ -625,9 +676,19 @@ class MainWindow(QMainWindow):
 
     def _override_changed(self, _idx: int):
         if self.current is not None:
-            self.current.output_override = self.i_fmt.currentData()
-            self.current.output_fmt = ""
-            self.model.refresh(self.current)
+            self._set_override([self.current], self.i_fmt.currentData())
+
+    def _book_cbz_changed(self):
+        b = self.current
+        if self._showing or b is None or b.cbz_options is None:
+            return
+        b.cbz_options = self.i_cbz.values()
+        self._show_cbz_flags(b)
+        self.model.refresh(b)
+
+    def _show_cbz_flags(self, b: Book):
+        flags = cbz_args(self.settings, b.cbz_options)
+        self.i_cbz_flags.setText(" ".join(flags) if flags else "plugin defaults")
 
     def _show_in_folder(self):
         b = self.current
@@ -653,17 +714,33 @@ class MainWindow(QMainWindow):
         m = QMenu(self)
         m.addAction(f"Run {len(books)} selected", lambda: self.run_books(books))
         fmt = m.addMenu("Output as")
-        for text, val in (("Follow setting", ""), ("EPUB", "epub"), ("CBZ", "cbz")):
+        for text, val in OUTPUT_CHOICES[:3]:
             fmt.addAction(text, lambda v=val: self._set_override(books, v))
+        src = self.current if self.current is not None and self.current.cbz_options is not None else None
+        if src is not None and len(books) > 1:
+            fmt.addAction(f"CBZ, custom options from \u201c{src.title[:30]}\u201d",
+                          lambda: self._set_override(books, CUSTOM, dict(src.cbz_options)))
+        else:
+            fmt.addAction("CBZ, custom options", lambda: self._set_override(books, CUSTOM))
         m.addSeparator()
         m.addAction("Remove from queue", self.remove_selected)
         m.exec(self.table.viewport().mapToGlobal(pos))
 
-    def _set_override(self, books: list[Book], val: str):
+    def _set_override(self, books: list[Book], val: str, cbz: dict | None = None):
+        """Set books' output: "" (follow Settings), epub, cbz, or CUSTOM (CBZ with own options)."""
         for b in books:
-            if b.status != RUNNING:
-                b.output_override, b.output_fmt = val, ""
-                self.model.refresh(b)
+            if b.status == RUNNING:
+                continue
+            if val == CUSTOM:
+                b.output_override = "cbz"
+                if cbz is not None:
+                    b.cbz_options = dict(cbz)
+                elif b.cbz_options is None:
+                    b.cbz_options = cbz_values(self.settings)   # start from Settings
+            else:
+                b.output_override, b.cbz_options = val, None
+            b.output_fmt = ""
+            self.model.refresh(b)
         if self.current in books:
             self._show_book(self.current)
 

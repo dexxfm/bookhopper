@@ -202,3 +202,62 @@ def test_cbz_controls_in_settings(app, tmp_path):
         dlg.grab().save(shot)
     dlg.close()
     w.close()
+
+
+def test_per_book_cbz_options(app, tmp_path):
+    from PySide6.QtCore import Qt
+    from bookhopper.main_window import CUSTOM
+    kindle_folder(tmp_path)
+    w = make_window(tmp_path, cbz_image_format="jpeg", cbz_max_height=2400)
+    w.scan()
+    by = {b.asin: b for b in w.model.books}
+    nemo, moby = by["B00NEMO001"], by["B00MOBY001"]
+    w.current = nemo
+    w._show_book(nemo)
+    assert w.i_cbz_box.isHidden()
+
+    # Choosing "CBZ, custom options" starts from Settings and shows the controls.
+    w.i_fmt.setCurrentIndex(w.i_fmt.findData(CUSTOM))
+    w.i_fmt.activated.emit(w.i_fmt.currentIndex())
+    assert not w.i_cbz_box.isHidden()
+    assert nemo.output_override == "cbz"
+    assert nemo.cbz_options["cbz_image_format"] == "jpeg" and nemo.cbz_options["cbz_max_height"] == 2400
+    assert w.i_cbz.format.currentData() == "jpeg"
+
+    w.i_cbz.gray.setChecked(True)
+    assert nemo.cbz_options["cbz_grayscale"] is True
+    assert w.i_cbz_flags.text() == "--cbz-image-format jpeg --cbz-max-height 2400 --cbz-grayscale"
+    assert w.settings.cbz_grayscale is False                 # Settings untouched
+    row = w.model.books.index(nemo)
+    out = w.model.index(row, 5)
+    assert w.model.data(out) == "CBZ*"
+    assert "--cbz-grayscale" in w.model.data(out, Qt.ToolTipRole)
+
+    # Another book shows its own state, and coming back restores this one's.
+    w.current = moby
+    w._show_book(moby)
+    assert w.i_cbz_box.isHidden() and w.i_fmt.currentData() == ""
+    w.current = nemo
+    w._show_book(nemo)
+    assert w.i_cbz.gray.isChecked() and w.i_fmt.currentData() == CUSTOM
+
+    # Context menu path: copy nemo's options to both books.
+    w._set_override([nemo, moby], CUSTOM, dict(nemo.cbz_options))
+    assert moby.cbz_options == nemo.cbz_options and moby.cbz_options is not nemo.cbz_options
+
+    # Plain CBZ drops the book's own options.
+    w.i_fmt.setCurrentIndex(w.i_fmt.findData("cbz"))
+    w.i_fmt.activated.emit(w.i_fmt.currentIndex())
+    assert nemo.cbz_options is None and nemo.output_override == "cbz"
+    assert w.i_cbz_box.isHidden() and w.model.data(out) == "CBZ"
+
+    shot = os.environ.get("BOOKHOPPER_BOOK_SHOT")
+    if shot:
+        w._set_override([nemo], CUSTOM)
+        w.i_cbz.max_h.setValue(1600)
+        w.resize(1280, 820)
+        w.show()
+        w.table.selectRow(row)
+        app.processEvents()
+        w.grab().save(shot)
+    w.close()
