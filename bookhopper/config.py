@@ -44,7 +44,15 @@ class Settings:
     # Where each plugin's zip is, when it isn't found on its own: {"DeDRM": "C:/.../DeDRM_plugin.zip"}
     plugin_paths: dict[str, str] = field(default_factory=dict)
     epub_options: str = ""
-    cbz_options: str = ""
+    cbz_options: str = ""           # extra ebook-convert flags for CBZ, beyond the controls below
+    # CBZ Output plugin options (1.1+). Defaults match the plugin's, so unchanged ones aren't passed.
+    cbz_image_format: str = "keep"  # keep | jpeg | png
+    cbz_jpeg_quality: int = 90
+    cbz_max_width: int = 0          # 0 = no limit
+    cbz_max_height: int = 0
+    cbz_grayscale: bool = False
+    cbz_include_cover: bool = False
+    cbz_comicinfo: bool = False
     comic_keywords: list[str] = field(
         default_factory=lambda: ["comic", "comics", "manga", "graphic novel", "manhwa"])
     comic_image_ratio: float = 0.85
@@ -75,3 +83,30 @@ class Settings:
 
 def expand(p: str) -> Path:
     return Path(os.path.expandvars(os.path.expanduser(p)))
+
+
+CBZ_OPTION_DEFAULTS = {
+    "cbz_image_format": "keep", "cbz_jpeg_quality": 90, "cbz_max_width": 0, "cbz_max_height": 0,
+    "cbz_grayscale": False, "cbz_include_cover": False, "cbz_comicinfo": False,
+}
+CBZ_OPTIONS_SINCE = (1, 1, 0)   # first CBZ Output version with these options
+
+
+def cbz_args(s: "Settings") -> list[str]:
+    """ebook-convert flags for the CBZ options that differ from the plugin's defaults.
+
+    Leaving defaults out keeps commands short and keeps them working with CBZ Output 1.0,
+    which has no options.
+    """
+    args: list[str] = []
+    for name, default in CBZ_OPTION_DEFAULTS.items():
+        value = getattr(s, name, default)
+        if value == default:
+            continue
+        flag = "--" + name.replace("_", "-")
+        if isinstance(default, bool):
+            if value:
+                args.append(flag)
+        else:
+            args += [flag, str(value)]
+    return args

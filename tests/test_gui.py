@@ -150,3 +150,55 @@ def test_install_plugin_from_settings(app, tmp_path, monkeypatch):
     dlg.close()
     w._dialog = None
     w.close()
+
+
+def test_cbz_controls_in_settings(app, tmp_path):
+    from bookhopper import plugins
+    from bookhopper.settings_dialog import SettingsDialog
+    w = make_window(tmp_path, cbz_image_format="jpeg", cbz_max_height=2400)
+    dlg = SettingsDialog(w.settings, w.tools, w.plugin_status, w.check_tools, w.install_plugin, w)
+    assert dlg.cbz_format.currentData() == "jpeg" and dlg.cbz_max_h.value() == 2400
+    assert dlg.cbz_flags.text() == "--cbz-image-format jpeg --cbz-max-height 2400"
+
+    dlg.cbz_format.setCurrentIndex(dlg.cbz_format.findData("png"))
+    assert not dlg.cbz_quality.isEnabled()          # PNG has no quality setting
+    dlg.cbz_info.setChecked(True)
+    dlg.cbz_opts.setText("--verbose")
+    assert dlg.cbz_flags.text() == "--cbz-image-format png --cbz-max-height 2400 --cbz-comicinfo --verbose"
+    s = dlg.result_settings()
+    assert (s.cbz_image_format, s.cbz_max_height, s.cbz_comicinfo, s.cbz_options) == \
+        ("png", 2400, True, "--verbose")
+
+    # "Keep" with nothing to change copies pages untouched, so quality doesn't apply.
+    dlg.cbz_format.setCurrentIndex(dlg.cbz_format.findData("keep"))
+    dlg.cbz_max_h.setValue(0)
+    assert not dlg.cbz_quality.isEnabled()
+    dlg.cbz_gray.setChecked(True)
+    assert dlg.cbz_quality.isEnabled()
+
+    # An installed 1.0 plugin has no options: say so.
+    old = plugins.Status("cbz", "CBZ Output", None, plugins.Installed("CBZ Output", "1.0.0", False), True)
+    dlg._show_cbz_version(old)
+    assert not dlg.cbz_version_note.isHidden() and "1.0.0" in dlg.cbz_version_note.text()
+    new = plugins.Status("cbz", "CBZ Output", None, plugins.Installed("CBZ Output", "1.1.0", False), True)
+    dlg._show_cbz_version(new)
+    assert dlg.cbz_version_note.isHidden()
+
+    from PySide6.QtWidgets import QPushButton
+    dlg.cbz_opts.clear()
+    reset = next(b for b in dlg.findChildren(QPushButton) if b.text() == "Plugin defaults")
+    reset.click()
+    assert dlg.cbz_flags.text() == "nothing (plugin defaults)"
+    shot = os.environ.get("BOOKHOPPER_CBZ_SHOT")
+    if shot:
+        dlg.cbz_format.setCurrentIndex(dlg.cbz_format.findData("jpeg"))
+        dlg.cbz_max_h.setValue(2400)
+        dlg.cbz_info.setChecked(True)
+        dlg.resize(820, 1000)
+        dlg.show()
+        from PySide6.QtWidgets import QScrollArea
+        dlg.findChild(QScrollArea).ensureWidgetVisible(dlg.cbz_flags)
+        app.processEvents()
+        dlg.grab().save(shot)
+    dlg.close()
+    w.close()

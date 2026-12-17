@@ -2,15 +2,16 @@
 from __future__ import annotations
 
 import copy
+import shlex
 from pathlib import Path
 
 from PySide6.QtCore import Qt
-from PySide6.QtWidgets import (QCheckBox, QDialog, QDialogButtonBox, QDoubleSpinBox, QFileDialog,
+from PySide6.QtWidgets import (QCheckBox, QComboBox, QDialog, QDialogButtonBox, QDoubleSpinBox, QFileDialog,
                                QFormLayout, QGroupBox, QHBoxLayout, QLabel, QLineEdit,
                                QPushButton, QScrollArea, QSpinBox, QVBoxLayout, QWidget)
 
 from . import calibre, plugins, theme
-from .config import Settings
+from .config import CBZ_OPTION_DEFAULTS, CBZ_OPTIONS_SINCE, Settings, cbz_args
 
 
 def _row(*widgets) -> QWidget:
@@ -118,15 +119,14 @@ class SettingsDialog(QDialog):
         self.epub_opts.setObjectName("mono")
         self.epub_opts.setPlaceholderText("e.g. --epub-version 3")
         f.addRow("EPUB options", self.epub_opts)
-        self.cbz_opts = QLineEdit(self.s.cbz_options)
-        self.cbz_opts.setObjectName("mono")
-        self.cbz_opts.setPlaceholderText("e.g. --cbz-image-format jpeg --cbz-max-height 2400 --cbz-comicinfo")
-        f.addRow("CBZ options", self.cbz_opts)
         self.workers = QSpinBox()
         self.workers.setRange(1, 8)
         self.workers.setValue(int(self.s.workers))
+        self.workers.setMaximumWidth(180)
         f.addRow("Books at once", self.workers)
         col.addWidget(g)
+
+        col.addWidget(self._build_cbz_group())
 
         # Naming & folders
         g = QGroupBox("Naming && folders")
@@ -166,6 +166,125 @@ class SettingsDialog(QDialog):
         self.show_tools(tools, plugin_status)
         self._preview()
 
+    # -- CBZ output ------------------------------------------------------------------
+    def _build_cbz_group(self) -> QGroupBox:
+        """Controls for the CBZ Output plugin's options (the same ones as its page in Calibre)."""
+        g = QGroupBox("CBZ output")
+        f = QFormLayout(g)
+        self.cbz_version_note = QLabel()
+        self.cbz_version_note.setWordWrap(True)
+        self.cbz_version_note.setStyleSheet(f"color: {theme.WARN}")
+        self.cbz_version_note.hide()
+        f.addRow(self.cbz_version_note)
+
+        self.cbz_format = QComboBox()
+        for text, val in (("Keep the original pages", "keep"), ("JPEG", "jpeg"), ("PNG (lossless)", "png")):
+            self.cbz_format.addItem(text, val)
+        self.cbz_format.setToolTip("\u201cKeep\u201d copies each page as it is, unless it has to be "
+                                   "resized or grayscaled. JPEG is smallest and works in every reader.")
+        f.addRow("Page format", self.cbz_format)
+
+        self.cbz_quality = QSpinBox()
+        self.cbz_quality.setRange(1, 100)
+        self.cbz_quality.setToolTip("Used whenever pages are saved as JPEG.")
+        f.addRow("JPEG quality", self.cbz_quality)
+
+        self.cbz_max_w, self.cbz_max_h = QSpinBox(), QSpinBox()
+        for box, what in ((self.cbz_max_w, "wider"), (self.cbz_max_h, "taller")):
+            box.setRange(0, 20000)
+            box.setSingleStep(100)
+            box.setSuffix(" px")
+            box.setSpecialValueText("No limit")
+            box.setToolTip(f"Shrink pages {what} than this, keeping the aspect ratio. "
+                           "Pages are never enlarged.")
+        for box in (self.cbz_quality, self.cbz_max_w, self.cbz_max_h):
+            box.setMaximumWidth(180)
+        self.cbz_format.setMaximumWidth(260)
+        f.addRow("Max page width", self.cbz_max_w)
+        f.addRow("Max page height", self.cbz_max_h)
+
+        self.cbz_gray = QCheckBox("Convert pages to grayscale (for e-ink readers)")
+        self.cbz_cover = QCheckBox("Put the cover first if it isn't already a page")
+        self.cbz_info = QCheckBox("Add ComicInfo.xml (title, series, number, writer, publisher\u2026)")
+        self.cbz_info.setToolTip("Read by comic readers and servers such as Komga and Kavita.")
+        for box in (self.cbz_gray, self.cbz_cover, self.cbz_info):
+            f.addRow("", box)
+
+        self.cbz_opts = QLineEdit(self.s.cbz_options)
+        self.cbz_opts.setObjectName("mono")
+        self.cbz_opts.setPlaceholderText("Any other ebook-convert flags for CBZ")
+        f.addRow("Extra flags", self.cbz_opts)
+
+        self.cbz_flags = QLabel()
+        self.cbz_flags.setObjectName("mono")
+        self.cbz_flags.setWordWrap(True)
+        self.cbz_flags.setStyleSheet(f"color: {theme.MUTED}")
+        self.cbz_flags.setTextInteractionFlags(Qt.TextSelectableByMouse)
+        reset = QPushButton("Plugin defaults")
+        reset.clicked.connect(lambda: self._set_cbz_controls(CBZ_OPTION_DEFAULTS))
+        line = QWidget()
+        lay = QHBoxLayout(line)
+        lay.setContentsMargins(0, 0, 0, 0)
+        lay.addWidget(self.cbz_flags, 1)
+        lay.addWidget(reset)
+        f.addRow("Passes", line)
+
+        self._set_cbz_controls({k: getattr(self.s, k) for k in CBZ_OPTION_DEFAULTS})
+        self.cbz_format.currentIndexChanged.connect(self._cbz_changed)
+        for box in (self.cbz_quality, self.cbz_max_w, self.cbz_max_h):
+            box.valueChanged.connect(self._cbz_changed)
+        for box in (self.cbz_gray, self.cbz_cover, self.cbz_info):
+            box.toggled.connect(self._cbz_changed)
+        self.cbz_opts.textChanged.connect(self._cbz_changed)
+        self._cbz_changed()
+        return g
+
+    def _set_cbz_controls(self, values: dict):
+        self.cbz_format.setCurrentIndex(max(0, self.cbz_format.findData(values["cbz_image_format"])))
+        self.cbz_quality.setValue(int(values["cbz_jpeg_quality"]))
+        self.cbz_max_w.setValue(int(values["cbz_max_width"]))
+        self.cbz_max_h.setValue(int(values["cbz_max_height"]))
+        self.cbz_gray.setChecked(bool(values["cbz_grayscale"]))
+        self.cbz_cover.setChecked(bool(values["cbz_include_cover"]))
+        self.cbz_info.setChecked(bool(values["cbz_comicinfo"]))
+
+    def _cbz_values(self) -> dict:
+        return {
+            "cbz_image_format": self.cbz_format.currentData(),
+            "cbz_jpeg_quality": self.cbz_quality.value(),
+            "cbz_max_width": self.cbz_max_w.value(),
+            "cbz_max_height": self.cbz_max_h.value(),
+            "cbz_grayscale": self.cbz_gray.isChecked(),
+            "cbz_include_cover": self.cbz_cover.isChecked(),
+            "cbz_comicinfo": self.cbz_info.isChecked(),
+        }
+
+    def _cbz_changed(self, *_):
+        values = self._cbz_values()
+        # JPEG quality matters unless every page ends up PNG or copied untouched.
+        untouched = (values["cbz_image_format"] == "keep" and not values["cbz_max_width"]
+                     and not values["cbz_max_height"] and not values["cbz_grayscale"])
+        self.cbz_quality.setEnabled(values["cbz_image_format"] != "png" and not untouched)
+        probe = copy.copy(self.s)
+        for k, v in values.items():
+            setattr(probe, k, v)
+        try:
+            extra = shlex.split(self.cbz_opts.text())
+        except ValueError:
+            extra = [self.cbz_opts.text().strip() + "  (unbalanced quote)"]
+        flags = cbz_args(probe) + extra
+        self.cbz_flags.setText(" ".join(flags) or "nothing (plugin defaults)")
+
+    def _show_cbz_version(self, st):
+        old = (st is not None and st.installed is not None
+               and plugins.version_tuple(st.installed.version) < CBZ_OPTIONS_SINCE)
+        if old:
+            self.cbz_version_note.setText(
+                f"The installed CBZ Output is {st.installed.version}, which has no options: "
+                "conversions will fail if any are changed here. Reinstall it from Calibre "
+                "plugins above to get 1.1.")
+        self.cbz_version_note.setVisible(old)
+
     # -- helpers -----------------------------------------------------------------
     def show_tools(self, tools: dict, plugin_status: dict):
         for name, lab in self.tool_labels.items():
@@ -173,6 +292,7 @@ class SettingsDialog(QDialog):
             lab.setText(path or "not found")
             lab.setStyleSheet(f"color: {theme.MUTED if path else theme.ERR}")
         self._status = plugin_status
+        self._show_cbz_version(plugin_status.get("cbz"))
         have_customize = bool(tools.get("calibre-customize"))
         for key, (edit, lab, install) in self.plugin_rows.items():
             st = plugin_status.get(key)
@@ -254,6 +374,8 @@ class SettingsDialog(QDialog):
         s.comic_image_ratio = self.ratio.value()
         s.epub_options = self.epub_opts.text().strip()
         s.cbz_options = self.cbz_opts.text().strip()
+        for k, v in self._cbz_values().items():
+            setattr(s, k, v)
         s.workers = self.workers.value()
         s.output_dir = self.out_dir.text().strip() or s.output_dir
         s.save_copy = self.save_copy.isChecked()

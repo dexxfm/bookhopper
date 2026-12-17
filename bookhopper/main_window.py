@@ -13,7 +13,7 @@ from PySide6.QtWidgets import (QAbstractItemView, QCheckBox, QComboBox, QFileDia
                                QVBoxLayout, QWidget)
 
 from . import calibre, detect, plugins, theme
-from .config import Settings, expand
+from .config import CBZ_OPTIONS_SINCE, Settings, cbz_args, expand
 from .models import ATTENTION, DONE, FAILED, QUEUED, RUNNING, STAGES, STOPPED, Book
 from .queue_model import STATUS, QueueModel, StatusDelegate
 from .runner import Manager
@@ -540,6 +540,11 @@ class MainWindow(QMainWindow):
             warn("KFX Input", "KFX books can't be converted")
         if s.output_mode != "epub":
             warn("cbz", "CBZ output will fail")
+            st = self.plugin_status.get("cbz")
+            if (cbz_args(s) and st is not None and st.installed is not None
+                    and plugins.version_tuple(st.installed.version) < CBZ_OPTIONS_SINCE):
+                self.log(f"CBZ Output {st.installed.version} has no options, so CBZ conversions with "
+                         "the options set in Settings will fail. Reinstall it from Settings.", "warn")
         self.manager.run(books, s, self.tools)
         self._update_counts()
 

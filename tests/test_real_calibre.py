@@ -74,7 +74,7 @@ def test_pipeline_with_real_calibre(app, tmp_path, monkeypatch):
 
     store = QSettings(str(tmp_path / "settings.ini"), QSettings.IniFormat)
     s = Settings(library=str(tmp_path / "lib"), kindle_dir=str(src), output_dir=str(tmp_path / "out"),
-                 cbz_options="--cbz-comicinfo")
+                 cbz_comicinfo=True, cbz_max_height=300)
     store.setValue("settings", s.to_json())
     w = MainWindow(store)
     wait_until(lambda: w.plugin_status.get("cbz") and w.plugin_status["cbz"].checked, 60000)
@@ -91,7 +91,9 @@ def test_pipeline_with_real_calibre(app, tmp_path, monkeypatch):
 
     with zipfile.ZipFile(nemo.output_path) as z:
         names = z.namelist()
+        page = QImage.fromData(z.read("00.jpg"))
     assert names[:2] == ["00.jpg", "01.jpg"] and len(names) == 13 and names[-1] == "ComicInfo.xml"
+    assert (page.width(), page.height()) == (200, 300)    # shrunk to the 300 px max height
 
     out = subprocess.run([TOOLS["calibredb"], "list", "--for-machine", "--fields", "title,formats",
                           "--with-library", str(tmp_path / "lib")], capture_output=True, text=True).stdout

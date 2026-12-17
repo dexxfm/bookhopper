@@ -50,6 +50,10 @@ def parse_customize_list(out: str) -> dict[str, Installed]:
     return found
 
 
+def version_tuple(v: str) -> tuple[int, ...]:
+    return tuple(int(x) for x in re.findall(r"\d+", v or ""))
+
+
 def config_dirs(calibre_bin: str = "") -> list[Path]:
     """Calibre settings folders that may hold a `plugins` folder, most likely first."""
     dirs: list[Path] = []

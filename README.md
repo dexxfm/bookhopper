@@ -60,8 +60,10 @@ Restart Calibre after installing. When you change the plugin, bump `version` in 
 ### CBZ options
 
 The plugin adds a **CBZ output** page to Calibre's Convert dialog. The same options work as
-`ebook-convert` flags, and in Bookhopper's Settings → CBZ options. With every option at its
-default, pages are copied byte for byte, as in version 1.0.
+`ebook-convert` flags, and Bookhopper has the same controls in Settings → CBZ output. There,
+"Passes" shows the flags they turn into (only options changed from the plugin's defaults are
+sent, so the defaults also work with CBZ Output 1.0), and "Extra flags" takes anything else.
+With every option at its default, pages are copied byte for byte, as in version 1.0.
 
 | Option | Flag | Default | What it does |
 |---|---|---|---|

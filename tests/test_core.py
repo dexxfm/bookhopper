@@ -231,3 +231,25 @@ def test_plan_override_and_options(tmp_path):
     assert conv.args[1].endswith(".epub") and conv.args[2:] == ["--epub-version", "3"]
     assert not any(c.args[0] == "remove_format" for c in cmds if c.tool == "calibredb")
     assert status == DONE and CONVERT == 2
+
+
+def test_cbz_args_only_non_defaults():
+    from bookhopper.config import cbz_args
+    assert cbz_args(Settings()) == []
+    s = Settings(cbz_image_format="jpeg", cbz_jpeg_quality=80, cbz_max_height=2400,
+                 cbz_grayscale=True, cbz_comicinfo=True)
+    assert cbz_args(s) == ["--cbz-image-format", "jpeg", "--cbz-jpeg-quality", "80",
+                           "--cbz-max-height", "2400", "--cbz-grayscale", "--cbz-comicinfo"]
+
+
+def test_plan_passes_cbz_controls_then_extra_flags(tmp_path):
+    b, s, listing = _setup(tmp_path, cbz_image_format="png", cbz_include_cover=True,
+                           cbz_options="--verbose")
+    status, cmds, _ = drive(plan(b, s, "/scratch"), {
+        "add": Result(0, "Added book ids: 1"), "list": listing,
+        "ebook-convert": _convert_ok, "add_format": Result(0, ""), "remove_format": Result(0, ""),
+    })
+    conv = next(c for c in cmds if c.tool == "ebook-convert")
+    assert conv.args[1].endswith(".cbz")
+    assert conv.args[2:] == ["--cbz-image-format", "png", "--cbz-include-cover", "--verbose"]
+    assert status == DONE

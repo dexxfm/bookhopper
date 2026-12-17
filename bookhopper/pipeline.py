@@ -21,7 +21,7 @@ import tempfile
 from pathlib import Path
 
 from . import calibre, detect
-from .config import Settings, expand
+from .config import Settings, cbz_args, expand
 from .models import (ADD, ATTENTION, CONVERT, DEDRM, DONE, FAILED, IMPORT, Book, Call, Cmd,
                      JobError, Log, Stage, Update)
 
@@ -130,7 +130,10 @@ def plan(book: Book, s: Settings, scratch_library: str):
     staging = Path(tempfile.mkdtemp(prefix="bookhopper-"))
     try:
         out = staging / f"{calibre.safe_component(book.title, 80)}.{fmt}"
-        extra = shlex.split(s.cbz_options if fmt == "cbz" else s.epub_options)
+        if fmt == "cbz":
+            extra = cbz_args(s) + shlex.split(s.cbz_options)
+        else:
+            extra = shlex.split(s.epub_options)
         r = yield Cmd("ebook-convert", [str(convert_input), str(out), *extra], progress=True)
         if r.code != 0 or not out.exists():
             if calibre.is_drm_error(r.out):
