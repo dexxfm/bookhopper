@@ -43,27 +43,66 @@ refuses to write to a library the Calibre app is using. The app tells you when t
 
 Bookhopper is built into a Windows program that runs without Python: `Bookhopper.exe` plus its
 `_internal` folder (a one-folder PyInstaller build, which starts quickly and is what the installer
-will install). It finds Calibre the same way as when run from source (`C:\Program Files\Calibre2`,
+installs). It finds Calibre the same way as when run from source (`C:\Program Files\Calibre2`,
 or the folder set in Settings). It doesn't need Python for DRM removal either: that runs in
 Calibre's DeDRM plugin, and a DeDRM tools folder's archiver is an `.exe` of its own.
 
-Every push to `main` and every pull request runs the tests on Linux and Windows, then builds the
-program on Windows, starts it to check it has all its files, checks the version in its
-properties, and keeps it as the run's **Bookhopper-<version>-windows** download (Actions → the
-run → Artifacts).
+### The installer
 
-To build it yourself, on Windows, from the repository folder:
+`Bookhopper-<version>.msi` installs the program for all users in `C:\Program Files\Bookhopper`,
+with a Start menu shortcut and an entry in Settings → Apps → Installed apps (with the icon) to
+uninstall it. Installing a newer version replaces the old one; installing an older version over
+a newer one is refused. Your settings and the list of converted books live in your user profile
+(`HKEY_CURRENT_USER\Software\Bookhopper`), which the installer never touches, so they survive
+upgrades and uninstalling.
+
+The installer isn't code-signed yet, so Windows SmartScreen may warn about it the first time:
+**More info → Run anyway**.
+
+### How it's built
+
+Every push to `main` and every pull request runs the tests on Linux and Windows, then on
+Windows:
+
+1. builds the program, starts it to check it has all its files, and checks the version in its
+   properties;
+2. builds the installer with [WiX Toolset](https://wixtoolset.org) 5 (`packaging/bookhopper.wxs`)
+   and runs WiX's checks on it;
+3. installs it on the build machine, checks the files, shortcut, Installed apps entry and that the
+   installed program starts, upgrades it to a higher version, checks an older version is refused,
+   then uninstalls it and checks everything is gone (`packaging/test_msi.ps1`);
+4. keeps the program folder and the installer as the run's downloads (Actions → the run →
+   Artifacts).
+
+**Releasing.** Set `__version__` in `bookhopper/__init__.py` (three numbers, such as `0.2.0`),
+merge it, then push a tag with that version:
+
+```bash
+git tag v0.2.0
+```
+
+```bash
+git push origin v0.2.0
+```
+
+The build then makes a GitHub release for the tag with the `.msi` and a `.zip` of the program
+folder attached. It refuses if the tag and `__version__` don't match.
+
+**Building it yourself**, on Windows with Python and the .NET SDK, from the repository folder:
 
 ```bash
 pip install . pyinstaller
 ```
 
 ```bash
-pyinstaller --noconfirm packaging/bookhopper.spec
+powershell -ExecutionPolicy Bypass -File packaging\build.ps1
 ```
 
-That makes `dist\Bookhopper\Bookhopper.exe`. The version comes from `bookhopper/__init__.py`
-(`__version__`), which is also the package's version. The packaged program writes unexpected
+That makes `dist\Bookhopper\Bookhopper.exe` and `dist\Bookhopper-<version>.msi` (it installs
+WiX the first time). `pyinstaller --noconfirm packaging/bookhopper.spec` builds just the program.
+
+The version comes from `bookhopper/__init__.py` (`__version__`) alone: the package, the exe's
+properties, the installer and the release all use it. The packaged program writes unexpected
 errors to `%LOCALAPPDATA%\Bookhopper\crash.log`, since it has no console, and shows where.
 Programs it starts (Calibre's tools, the archiver) don't inherit its Qt settings or folder, so they
 use their own DLLs.
@@ -302,6 +341,9 @@ bookhopper/
 packaging/
   bookhopper.spec     PyInstaller build of the Windows program
   launcher.py         what the program runs
+  bookhopper.wxs      the installer (WiX 5)
+  build.ps1           builds the program and the installer on Windows
+  test_msi.ps1        installs, upgrades and uninstalls the installer to check it (CI)
 scripts/
   release_tracker.py  rebuilds the release tracker issue
   build_icons.py      draws the icon's PNGs and .ico from its SVGs

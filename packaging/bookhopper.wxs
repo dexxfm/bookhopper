@@ -1,0 +1,72 @@
+<!--
+  The Bookhopper installer (WiX Toolset 5). It installs the PyInstaller folder
+  (dist\Bookhopper, see bookhopper.spec) into Program Files\Bookhopper for all users.
+
+    dotnet tool install --global wix --version 5.0.2
+    wix extension add -g WixToolset.UI.wixext/5.0.2
+    wix build packaging/bookhopper.wxs -arch x64 -ext WixToolset.UI.wixext
+        -d Version=0.1.0 -bindpath app=dist/Bookhopper -o dist/Bookhopper-0.1.0.msi
+
+  UpgradeCode must never change: it is how a new version finds and replaces the old one.
+  Settings are kept in the user's registry (HKCU\Software\Bookhopper), which the installer
+  never touches, so they survive upgrades and uninstalls.
+-->
+<Wix xmlns="http://wixtoolset.org/schemas/v4/wxs"
+     xmlns:ui="http://wixtoolset.org/schemas/v4/wxs/ui">
+  <Package Name="Bookhopper"
+           Manufacturer="Bookhopper"
+           Version="$(var.Version)"
+           UpgradeCode="E08A0D12-3544-4A6E-914D-C175D482F7FF"
+           Scope="perMachine"
+           Compressed="yes">
+
+    <!-- A new version replaces the old one; installing an older one over a newer one is refused. -->
+    <MajorUpgrade AllowSameVersionUpgrades="yes"
+                  DowngradeErrorMessage="A newer version of Bookhopper is already installed." />
+    <MediaTemplate EmbedCab="yes" CompressionLevel="high" />
+
+    <!-- Programs and Features (Apps → Installed apps): icon and links -->
+    <Icon Id="BookhopperIcon" SourceFile="!(bindpath.app)\_internal\bookhopper\assets\bookhopper.ico" />
+    <Property Id="ARPPRODUCTICON" Value="BookhopperIcon" />
+    <Property Id="ARPURLINFOABOUT" Value="https://github.com/dexxfm/bookhopper" />
+    <Property Id="ARPHELPLINK" Value="https://github.com/dexxfm/bookhopper/issues" />
+
+    <StandardDirectory Id="ProgramFiles64Folder">
+      <Directory Id="INSTALLFOLDER" Name="Bookhopper" />
+    </StandardDirectory>
+    <StandardDirectory Id="ProgramMenuFolder" />
+
+    <Feature Id="Main" Title="Bookhopper">
+      <ComponentRef Id="BookhopperExe" />
+      <!-- Everything else PyInstaller made: _internal\ with Python, Qt and Bookhopper's files -->
+      <Files Directory="INSTALLFOLDER" Include="!(bindpath.app)\**">
+        <Exclude Files="!(bindpath.app)\Bookhopper.exe" />
+      </Files>
+    </Feature>
+
+    <!-- Welcome → install folder → ready → progress → finish (no license page) -->
+    <ui:WixUI Id="WixUI_InstallDir" InstallDirectory="INSTALLFOLDER" />
+    <UI>
+      <Publish Dialog="WelcomeDlg" Control="Next" Event="NewDialog" Value="InstallDirDlg" Order="2" Condition="NOT Installed" />
+      <Publish Dialog="InstallDirDlg" Control="Back" Event="NewDialog" Value="WelcomeDlg" Order="2" />
+    </UI>
+  </Package>
+
+  <Fragment>
+    <Component Id="BookhopperExe" Directory="INSTALLFOLDER">
+      <File Id="BookhopperExe" Source="!(bindpath.app)\Bookhopper.exe" KeyPath="yes">
+        <!-- Start menu shortcut for all users. Its AppUserModelID matches the one the program
+             sets, so a pinned taskbar button and the running window are the same button. -->
+        <Shortcut Id="StartMenuShortcut"
+                  Directory="ProgramMenuFolder"
+                  Name="Bookhopper"
+                  Description="Import Kindle books into Calibre and convert them"
+                  WorkingDirectory="INSTALLFOLDER"
+                  Icon="BookhopperIcon"
+                  Advertise="yes">
+          <ShortcutProperty Key="System.AppUserModel.ID" Value="Bookhopper.Bookhopper" />
+        </Shortcut>
+      </File>
+    </Component>
+  </Fragment>
+</Wix>
