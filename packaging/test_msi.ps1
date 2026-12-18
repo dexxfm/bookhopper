@@ -4,6 +4,9 @@
 param([Parameter(Mandatory)][string]$Old, [Parameter(Mandatory)][string]$New)
 
 $ErrorActionPreference = "Stop"
+# msiexec wants full Windows paths
+$Old = (Resolve-Path $Old).Path
+$New = (Resolve-Path $New).Path
 $folder = Join-Path $env:ProgramFiles "Bookhopper"
 $exe = Join-Path $folder "Bookhopper.exe"
 $shortcut = Join-Path $env:ProgramData "Microsoft\Windows\Start Menu\Programs\Bookhopper.lnk"
@@ -11,6 +14,13 @@ $shortcut = Join-Path $env:ProgramData "Microsoft\Windows\Start Menu\Programs\Bo
 function Msi([string]$what, [string]$file) {
     $log = "$file.$what.log"
     $p = Start-Process msiexec.exe -ArgumentList "/$what `"$file`" /qn /norestart /l*v `"$log`"" -Wait -PassThru
+    Write-Output "     msiexec /$what $(Split-Path -Leaf $file) -> exit code $($p.ExitCode)" | Out-Host
+    if ($p.ExitCode -ne 0 -and (Test-Path $log)) {
+        # The lines around the failure ("return value 3"), or the end of the log
+        $lines = Get-Content $log
+        $at = ($lines | Select-String -Pattern "return value 3" | Select-Object -First 1).LineNumber
+        if ($at) { $lines[[Math]::Max(0, $at - 30)..($at + 2)] | Out-Host } else { $lines | Select-Object -Last 30 | Out-Host }
+    }
     return $p.ExitCode
 }
 function Entries {
@@ -30,7 +40,7 @@ Check (Test-Path (Join-Path $folder "_internal\bookhopper\calibre_lookup.py")) "
 Check (Test-Path $shortcut) "Start menu shortcut"
 $e = Entries
 Check ($e.Count -eq 1 -and $e[0].DisplayVersion -eq $oldVersion) "one Installed apps entry, version $oldVersion"
-Check ([bool]$e[0].DisplayIcon) "Installed apps entry has the icon"
+Check ($e.Count -eq 1 -and [bool]$e[0].DisplayIcon) "Installed apps entry has the icon"
 
 $report = Join-Path $env:TEMP "bookhopper-smoke.txt"
 $env:BOOKHOPPER_SMOKE = $report
@@ -53,4 +63,4 @@ Check (-not (Test-Path $folder)) "$folder removed"
 Check (-not (Test-Path $shortcut)) "shortcut removed"
 Check ((Entries).Count -eq 0) "Installed apps entry removed"
 
-if ($failed) { Get-ChildItem dist\*.log | ForEach-Object { Write-Output "--- $_"; Get-Content $_ -Tail 40 }; exit 1 }
+if ($failed) { exit 1 }
