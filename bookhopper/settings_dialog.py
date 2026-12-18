@@ -116,6 +116,12 @@ class SettingsDialog(QDialog):
         self.workers.setValue(int(self.s.workers))
         self.workers.setMaximumWidth(180)
         f.addRow("Books at once", self.workers)
+        self.lookup_titles = QCheckBox("Look up titles that are only an Amazon ID on Amazon "
+                                       "(Calibre's metadata download)")
+        self.lookup_titles.setChecked(self.s.lookup_titles)
+        self.lookup_titles.setToolTip("Runs fetch-ebook-metadata -I amazon:<ASIN> with Calibre's "
+                                      "Amazon.com source, which searches amazon.com.")
+        f.addRow("", self.lookup_titles)
         col.addWidget(g)
 
         col.addWidget(self._build_cbz_group())
@@ -464,4 +470,5 @@ class SettingsDialog(QDialog):
         s.archiver_name = self.archiver.currentData() or ""
         s.archiver_args = self.archiver_args.text().strip() or dedrm.DEFAULT_ARGS
         s.run_archiver = self.run_archiver.isChecked()
+        s.lookup_titles = self.lookup_titles.isChecked()
         return s

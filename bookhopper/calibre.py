@@ -7,7 +7,7 @@ import shutil
 import sys
 from pathlib import Path
 
-TOOLS = ("calibredb", "ebook-convert", "ebook-meta", "calibre-customize")
+TOOLS = ("calibredb", "ebook-convert", "ebook-meta", "calibre-customize", "fetch-ebook-metadata")
 
 
 def install_dirs() -> list[str]:
@@ -162,3 +162,37 @@ def render_template(template: str, *, title: str, author: str, ext: str,
 class _Blank(dict):
     def __missing__(self, key):
         return ""
+
+
+# ---- looking a book up online ----------------------------------------------------------------
+# fetch-ebook-metadata is Calibre's "Download metadata" on the command line. With an amazon:
+# identifier its Amazon.com source searches amazon.com for the ASIN (amazon_uk:, amazon_de: and
+# so on would search other stores).
+AMAZON_SOURCE = "Amazon.com"
+LOOKUP_TIMEOUT = 30
+
+
+def lookup_args(asin: str, timeout: int = LOOKUP_TIMEOUT) -> list[str]:
+    return ["-I", f"amazon:{asin}", "-p", AMAZON_SOURCE, "-o", "-d", str(timeout)]
+
+
+_DC = "{http://purl.org/dc/elements/1.1/}"
+
+
+def parse_opf(out: str) -> dict:
+    """Title and authors from the OPF `fetch-ebook-metadata -o` prints; {} if there is none."""
+    import xml.etree.ElementTree as ET
+    start = min((i for i in (out.find("<?xml"), out.find("<package")) if i >= 0), default=-1)
+    end = out.rfind("</package>")
+    if start < 0 or end < 0:
+        return {}
+    try:
+        root = ET.fromstring(out[start:end + len("</package>")].encode("utf-8"))
+    except ET.ParseError:
+        return {}
+    title = (root.findtext(f".//{_DC}title") or "").strip()
+    authors = [a.text.strip() for a in root.iter(f"{_DC}creator")
+               if a.text and a.text.strip() and a.get("{http://www.idpf.org/2007/opf}role", "aut") == "aut"]
+    if not title or title.lower() == "unknown":
+        return {}
+    return {"title": title, "authors": authors}

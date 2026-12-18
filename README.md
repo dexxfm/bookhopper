@@ -10,7 +10,7 @@ the result to your Calibre library.
 
 - Python 3.10+
 - [Calibre](https://calibre-ebook.com) with its command-line tools (`calibredb`, `ebook-convert`,
-  `ebook-meta`, `calibre-customize`)
+  `ebook-meta`, `calibre-customize`, `fetch-ebook-metadata`)
 - Calibre plugins:
   - **DeDRM** (noDRM or a newer fork), only needed if you want the app to remove DRM. Use the copy
     Calibre has, or point Bookhopper at a DeDRM tools folder (see [Removing DRM](#removing-drm)).
@@ -163,6 +163,19 @@ but Bookhopper found the title, `calibredb set_metadata` fixes the record. KFX m
 directly (a small Ion reader in `kfxmeta.py`); encrypted parts are skipped, so a book whose
 metadata is only in its encrypted pages keeps its ID until Calibre imports it.
 
+**Looking titles up on Amazon.** Books that still show only their ID after a scan are looked up
+by ASIN with Calibre's own metadata download, one at a time in the background:
+
+```bash
+fetch-ebook-metadata -I amazon:B00ABC1234 -p Amazon.com -o
+```
+
+That is Calibre's Amazon.com metadata source, the same one as Edit metadata → Download metadata,
+and it searches amazon.com. A title it finds replaces the ID in the queue and is used when the book
+is imported. Right-click → **Look up title on Amazon** looks up any book with an ASIN, and
+Settings → Output rules turns the automatic lookup off. The log says which Kindle library list
+was read during a scan, or that none was found.
+
 | Stage | Command | Notes |
 |---|---|---|
 | 1 · Import | `calibredb add <book>` | KFX Input gathers the Kindle for PC sidecar files |
@@ -214,6 +227,7 @@ bookhopper/
   dedrm.py            DeDRM tools folders: archiver, oldbooks.k4i, Calibre's DeDRM settings
   detect.py           scanning folders, sniffing format and DRM, comic or book
   kfxmeta.py          title and author from KFX files and Kindle's library list
+  lookup.py           looks titles up on Amazon by ASIN with fetch-ebook-metadata
   pipeline.py         the steps for one book, as a generator (no Qt, unit-tested)
   runner.py           runs those steps with QProcess; per-library lock; worker pool
   queue_model.py      the queue table
@@ -231,11 +245,13 @@ tests/
   test_plugin.py      the plugin's name, format and options page, and the zip build
   test_dedrm.py       DeDRM tools folders, the archiver command, DeDRM's extra key file
   test_kfxmeta.py     KFX titles: Ion metadata, containers, .kfx-zip, Kindle's library list
+  test_lookup.py      looking titles up by ASIN, the OPF it prints, the setting and menu
   test_plugins.py     finding plugin zips (Calibre2, Portable, Downloads, settings folder)
   test_real_calibre.py  the whole pipeline on a real Calibre (skipped if it isn't installed)
   test_release_tracker.py  the tracker issue's layout
   test_gui.py         the real window and QProcess pipeline against fake Calibre tools
-  fakebin/            stand-ins for calibredb, ebook-convert, ebook-meta, calibre-customize
+  fakebin/            stand-ins for calibredb, ebook-convert, ebook-meta, calibre-customize,
+                      fetch-ebook-metadata
 ```
 
 Run the tests:

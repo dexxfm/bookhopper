@@ -13,9 +13,10 @@ from PySide6.QtWidgets import (QAbstractItemView, QCheckBox, QComboBox, QFileDia
                                QToolBar,
                                QVBoxLayout, QWidget)
 
-from . import calibre, dedrm, detect, plugins, theme
+from . import calibre, dedrm, detect, kfxmeta, plugins, theme
 from .cbz_widget import CbzOptions
 from .config import CBZ_OPTIONS_SINCE, Settings, cbz_args, cbz_values, expand
+from .lookup import TitleLookup
 from .models import ATTENTION, DONE, FAILED, QUEUED, RUNNING, STAGES, Book
 from .queue_model import CHECK, STATUS, TITLE, CheckDelegate, CheckHeader, QueueModel, StatusDelegate
 from .runner import Manager, _quote
@@ -103,6 +104,9 @@ class MainWindow(QMainWindow):
         self.manager.changed.connect(self._book_changed)
         self.manager.log.connect(self.log)
         self.manager.idle.connect(self._update_counts)
+        self.lookup = TitleLookup(self)
+        self.lookup.found.connect(self._title_found)
+        self.lookup.missed.connect(self._title_missed)
 
         self.setWindowTitle("Bookhopper — Kindle → Calibre")
         self.resize(1440, 860)
@@ -651,11 +655,57 @@ class MainWindow(QMainWindow):
             if b.key in self.done_keys:
                 b.status, b.message, b.checked = DONE, "Converted before", False
             books.append(b)
+        known = {id(b) for b in self.model.books}
         n = self.model.add(books)
         if n and not self.table.currentIndex().isValid():
             self.table.selectRow(0)
         self._update_counts()
+        added = [b for b in self.model.books if id(b) not in known]
+        unknown = [b for b in added if b.title_unknown]
+        if unknown:
+            files = kfxmeta.library_files()
+            self.log(f"Kindle library list: {files[0]}" if files else
+                     "Kindle library list: not found (Kindle for PC's Cache folder, the Store "
+                     "app's LocalState)", "info")
+            if self.settings.lookup_titles:
+                self.look_up(unknown)
+            else:
+                self.log(f"{len(unknown)} book{'s show' if len(unknown) != 1 else ' shows'} only "
+                         "its Amazon ID. Right-click → Look up title on Amazon.", "info")
         return n
+
+    # ---- titles from Amazon ---------------------------------------------------------
+    def look_up(self, books: list[Book]):
+        """Look books up on Amazon by ASIN with Calibre's fetch-ebook-metadata."""
+        books = [b for b in books if b.asin]
+        if not books:
+            return
+        exe = self.tools.get("fetch-ebook-metadata")
+        if not exe:
+            self.log("Can't look titles up: Calibre's fetch-ebook-metadata wasn't found. "
+                     "Set the Calibre folder in Settings.", "warn")
+            return
+        n = self.lookup.add(books, exe)
+        if n:
+            self.log(f"looking up {n} title{'s' if n != 1 else ''} on Amazon by ASIN "
+                     "(Calibre's metadata download)", "info")
+
+    def _title_found(self, book: Book, title: str, authors: list):
+        old = book.title
+        book.title = title
+        if authors:
+            book.author = " & ".join(authors)
+        self.model.refresh(book)
+        if book is self.current:
+            self._show_book(book)
+        by = f" by {book.author}" if authors else ""
+        self.log(f"{book.asin} → {title}{by}", "info")
+        if book.status == DONE and detect.looks_like_id(old, book.asin):
+            self.log(f"  already in Calibre as {old}: run it again to rename the record, or use "
+                     "Calibre's Edit metadata → Download metadata", "warn")
+
+    def _title_missed(self, book: Book, why: str):
+        self.log(f"{book.asin}: no title found on Amazon ({why})", "warn")
 
     def dragEnterEvent(self, e):
         if e.mimeData().hasUrls():
@@ -845,6 +895,10 @@ class MainWindow(QMainWindow):
         m.addAction(f"Check {n}", lambda: self.model.set_checked(books, True))
         m.addAction(f"Uncheck {n}", lambda: self.model.set_checked(books, False))
         m.addSeparator()
+        ids = [b for b in books if b.asin]
+        a = m.addAction("Look up title on Amazon", lambda: self.look_up(ids))
+        a.setEnabled(bool(ids) and bool(self.tools.get("fetch-ebook-metadata")))
+        m.addSeparator()
         fmt = m.addMenu("Output as")
         for text, val in OUTPUT_CHOICES[:3]:
             fmt.addAction(text, lambda v=val: self._set_override(books, v))
@@ -890,6 +944,7 @@ class MainWindow(QMainWindow):
 
     def closeEvent(self, e):
         self._stop_check()
+        self.lookup.stop()
         if self._archiver_proc is not None:
             self._archiver_proc.kill()
             self._archiver_proc.waitForFinished(3000)
