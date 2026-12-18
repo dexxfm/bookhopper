@@ -5,7 +5,19 @@ on:
     branches: [main]
     tags: ["v*"]
   pull_request:
+  # Actions → Tests and Windows build → Run workflow: build any branch, and from main
+  # optionally publish a GitHub release
   workflow_dispatch:
+    inputs:
+      version:
+        description: "Version, three numbers like 0.2.0 (empty: the one in bookhopper/__init__.py)"
+        type: string
+        required: false
+        default: ""
+      release:
+        description: "Publish a GitHub release v<version> with the installer (main only)"
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -46,11 +58,26 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
-      - run: python -m pip install . pyinstaller
       - name: Version
         id: version
         shell: bash
-        run: echo "version=$(python -c 'import bookhopper; print(bookhopper.__version__)')" >> "$GITHUB_OUTPUT"
+        env:
+          ASKED: ${{ inputs.version }}
+        run: |
+          source_version=$(sed -nE 's/^__version__ = "([^"]+)"/\1/p' bookhopper/__init__.py)
+          echo "source_version=$source_version" >> "$GITHUB_OUTPUT"
+          version="${ASKED:-$source_version}"
+          version="${version#v}"
+          if ! [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "::error::The version must be three numbers, like 0.2.0, not '$version'"; exit 1
+          fi
+          if [ "$version" != "$source_version" ]; then
+            # Build with the version asked for; the repository itself is not changed
+            sed -i -E "s/^__version__ = \"[^\"]+\"/__version__ = \"$version\"/" bookhopper/__init__.py
+            echo "::notice::Building $version (bookhopper/__init__.py says $source_version)"
+          fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+      - run: python -m pip install . pyinstaller
       - name: Build the program
         run: pyinstaller --noconfirm packaging/bookhopper.spec
       - name: Start it and check its files
@@ -93,22 +120,34 @@ jobs:
           if-no-files-found: error
     outputs:
       version: ${{ steps.version.outputs.version }}
+      source_version: ${{ steps.version.outputs.source_version }}
 
   release:
     name: GitHub release
     needs: exe
-    if: startsWith(github.ref, 'refs/tags/v')
+    # A pushed v* tag, or Run workflow with "release" ticked
+    if: startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'workflow_dispatch' && inputs.release)
     runs-on: ubuntu-latest
     permissions:
       contents: write
     env:
       VERSION: ${{ needs.exe.outputs.version }}
+      SOURCE_VERSION: ${{ needs.exe.outputs.source_version }}
       GH_TOKEN: ${{ github.token }}
     steps:
-      - name: The tag matches the version
+      - name: Check the tag and version
         run: |
-          if [ "$GITHUB_REF_NAME" != "v$VERSION" ]; then
-            echo "Tag $GITHUB_REF_NAME doesn't match bookhopper.__version__ $VERSION"; exit 1
+          if [ "$GITHUB_REF_TYPE" = "tag" ]; then
+            if [ "$GITHUB_REF_NAME" != "v$VERSION" ]; then
+              echo "::error::Tag $GITHUB_REF_NAME doesn't match bookhopper.__version__ $VERSION"; exit 1
+            fi
+          else
+            if [ "$GITHUB_REF" != "refs/heads/main" ]; then
+              echo "::error::Releases are made from main, not $GITHUB_REF_NAME"; exit 1
+            fi
+            if gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/v$VERSION" --silent 2>/dev/null; then
+              echo "::error::v$VERSION is already released (the tag exists). Run it with a new version."; exit 1
+            fi
           fi
       - uses: actions/download-artifact@v4
         with:
@@ -117,6 +156,15 @@ jobs:
         run: |
           cd artifacts
           (cd "Bookhopper-$VERSION-windows" && zip -qr "../Bookhopper-$VERSION-windows.zip" .)
-          gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --verify-tag \
+          if [ "$GITHUB_REF_TYPE" = "tag" ]; then
+            where="--verify-tag"
+          else
+            where="--target $GITHUB_SHA"      # makes the tag v$VERSION on this commit
+          fi
+          gh release create "v$VERSION" --repo "$GITHUB_REPOSITORY" $where \
             --title "Bookhopper $VERSION" --generate-notes \
             "Bookhopper-$VERSION-msi/Bookhopper-$VERSION.msi" "Bookhopper-$VERSION-windows.zip"
+          echo "Released [Bookhopper $VERSION]($GITHUB_SERVER_URL/$GITHUB_REPOSITORY/releases/tag/v$VERSION)" >> "$GITHUB_STEP_SUMMARY"
+          if [ "$VERSION" != "$SOURCE_VERSION" ]; then
+            echo "bookhopper/__init__.py still says $SOURCE_VERSION: set it to $VERSION in a pull request so later builds match." >> "$GITHUB_STEP_SUMMARY"
+          fi

@@ -74,8 +74,17 @@ Windows:
 4. keeps the program folder and the installer as the run's downloads (Actions → the run →
    Artifacts).
 
-**Releasing.** Set `__version__` in `bookhopper/__init__.py` (three numbers, such as `0.2.0`),
-merge it, then push a tag with that version:
+**Releasing.** From GitHub: **Actions → Tests and Windows build → Run workflow**, on `main`,
+with **Version** set (three numbers, such as `0.2.0`; empty uses `__version__` from
+`bookhopper/__init__.py`) and **Publish a GitHub release** ticked. The run tests and builds that
+version (the exe's properties and the installer carry it), then makes the release `v<version>`:
+it creates the tag on the commit it built and attaches the `.msi` and a `.zip` of the program
+folder. It refuses a version that has already been released and releasing from other branches.
+If the version differs from `__version__`, the run's summary says so: bump `__version__` in a pull
+request afterwards so later builds match. Without the box ticked, Run workflow just builds that
+version, for trying it out.
+
+Pushing a tag `v<version>` that matches `__version__` makes a release too:
 
 ```bash
 git tag v0.2.0
@@ -84,9 +93,6 @@ git tag v0.2.0
 ```bash
 git push origin v0.2.0
 ```
-
-The build then makes a GitHub release for the tag with the `.msi` and a `.zip` of the program
-folder attached. It refuses if the tag and `__version__` don't match.
 
 **Building it yourself**, on Windows with Python and the .NET SDK, from the repository folder:
 
