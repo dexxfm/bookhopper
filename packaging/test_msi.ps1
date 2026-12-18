@@ -11,11 +11,11 @@ $folder = Join-Path $env:ProgramFiles "Bookhopper"
 $exe = Join-Path $folder "Bookhopper.exe"
 $shortcut = Join-Path $env:ProgramData "Microsoft\Windows\Start Menu\Programs\Bookhopper.lnk"
 
-function Msi([string]$what, [string]$file) {
+function Msi([string]$what, [string]$file, [switch]$ShouldFail) {
     $log = "$file.$what.log"
     $p = Start-Process msiexec.exe -ArgumentList "/$what `"$file`" /qn /norestart /l*v `"$log`"" -Wait -PassThru
     Write-Output "     msiexec /$what $(Split-Path -Leaf $file) -> exit code $($p.ExitCode)" | Out-Host
-    if ($p.ExitCode -ne 0 -and (Test-Path $log)) {
+    if ($p.ExitCode -ne 0 -and -not $ShouldFail -and (Test-Path $log)) {
         # The lines around the failure ("return value 3"), or the end of the log
         $lines = Get-Content $log
         $at = ($lines | Select-String -Pattern "return value 3" | Select-Object -First 1).LineNumber
@@ -40,7 +40,10 @@ Check (Test-Path (Join-Path $folder "_internal\bookhopper\calibre_lookup.py")) "
 Check (Test-Path $shortcut) "Start menu shortcut"
 $e = Entries
 Check ($e.Count -eq 1 -and $e[0].DisplayVersion -eq $oldVersion) "one Installed apps entry, version $oldVersion"
-Check ($e.Count -eq 1 -and [bool]$e[0].DisplayIcon) "Installed apps entry has the icon"
+# Installed apps shows the icon Windows Installer keeps for the product (ARPPRODUCTICON)
+$product = @(Get-ItemProperty HKLM:\SOFTWARE\Classes\Installer\Products\* -ErrorAction SilentlyContinue |
+             Where-Object { $_.ProductName -eq "Bookhopper" })
+Check ($product.Count -eq 1 -and $product[0].ProductIcon -and (Test-Path $product[0].ProductIcon)) "Installed apps entry has the icon"
 
 $report = Join-Path $env:TEMP "bookhopper-smoke.txt"
 $env:BOOKHOPPER_SMOKE = $report
@@ -54,7 +57,7 @@ $e = Entries
 Check ($e.Count -eq 1 -and $e[0].DisplayVersion -eq $newVersion) "upgrade replaced $oldVersion (one entry, $newVersion)"
 Check (Test-Path $exe) "Bookhopper.exe still there after the upgrade"
 
-Check ((Msi "i" $Old) -ne 0) "installing $oldVersion over $newVersion is refused"
+Check ((Msi "i" $Old -ShouldFail) -eq 1603) "installing $oldVersion over $newVersion is refused"
 $e = Entries
 Check ($e.Count -eq 1 -and $e[0].DisplayVersion -eq $newVersion) "$newVersion still installed"
 
