@@ -408,3 +408,51 @@ def test_dedrm_tools_folder_archives_then_imports(app, tmp_path, monkeypatch):
     assert [b.status for b in w.model.books] == ["done", "done"], [b.message for b in w.model.books]
     assert "isn't using oldbooks.k4i" not in w.log_view.toPlainText()
     w.close()
+
+
+def test_pick_kindle_folder_from_menu(app, tmp_path, monkeypatch):
+    """Change folder lists the Kindle folders on this computer; picking one scans it."""
+    home = tmp_path / "home"
+    monkeypatch.setenv("HOME", str(home))
+    monkeypatch.setenv("USERPROFILE", str(home))
+    monkeypatch.setenv("LOCALAPPDATA", str(home / "AppData" / "Local"))
+    store = (home / "AppData/Local/Packages/AMZNKindle.AmazonKindleReadingApp_m1sc522ngdk36"
+             / "LocalState/Classic/Content")
+    pc = home / "Documents" / "My Kindle Content"
+    for folder, name in [(store, "B00STOR001_EBOK"), (pc, "B00DESK001_EBOK")]:
+        (folder / name).mkdir(parents=True)
+        (folder / name / f"{name}.azw").write_bytes(b"LOCKED" + b"a book " * 500)
+
+    w = make_window(tmp_path)
+    assert w.src_app.isHidden()                      # tmp_path/kindle isn't a Kindle app's folder
+    w._fill_source_menu()
+    acts = [a for a in w.src_menu.actions() if not a.isSeparator()]
+    assert [a.text() for a in acts] == [
+        "Kindle (Microsoft Store) · ~/AppData/Local/Packages/AMZNKindle.AmazonKindleReadingApp_m1sc522ngdk36"
+        "/LocalState/Classic/Content".replace("/", os.sep),
+        "Kindle for PC · ~" + os.sep + os.path.join("Documents", "My Kindle Content"),
+        "Choose another folder…"]
+    assert not any(a.isChecked() for a in acts)
+
+    acts[0].trigger()
+    assert w.settings.kindle_dir == str(store)
+    assert w.src_app.text() == "Kindle (Microsoft Store)" and not w.src_app.isHidden()
+    assert [b.asin for b in w.model.books] == ["B00STOR001"]
+    assert "1 book found" in w.src_count.text()
+    saved = Settings.from_json(QSettings(str(tmp_path / "settings.ini"), QSettings.IniFormat).value("settings"))
+    assert saved.kindle_dir == str(store)
+
+    # Rebuilt on the next open: the folder in use is checked.
+    w._fill_source_menu()
+    assert [a.isChecked() for a in w.src_menu.actions() if a.isCheckable()] == [True, False]
+    shot = os.environ.get("BOOKHOPPER_KINDLE_SHOT")
+    if shot:
+        w.resize(1280, 800)
+        w.show()
+        app.processEvents()
+        w.grab().save(shot)
+
+    w.src_menu.actions()[1].trigger()
+    assert w.settings.kindle_dir == str(pc) and w.src_app.text() == "Kindle for PC"
+    assert {b.asin for b in w.model.books} == {"B00STOR001", "B00DESK001"}
+    w.close()

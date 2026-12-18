@@ -13,7 +13,7 @@ from PySide6.QtWidgets import (QAbstractItemView, QCheckBox, QComboBox, QFileDia
                                QToolBar,
                                QVBoxLayout, QWidget)
 
-from . import calibre, dedrm, detect, kfxmeta, plugins, theme
+from . import calibre, dedrm, detect, kfxmeta, kindle, plugins, theme
 from .cbz_widget import CbzOptions
 from .config import CBZ_OPTIONS_SINCE, Settings, cbz_args, cbz_values, expand
 from .lookup import TitleLookup
@@ -44,6 +44,11 @@ def muted(text: str = "") -> QLabel:
     lab.setObjectName("muted")
     lab.setWordWrap(True)
     return lab
+
+
+def home_short(path: str) -> str:
+    """A path with the home folder shown as ~."""
+    return path.replace(str(Path.home()), "~")
 
 
 def book_from(found: detect.Found) -> Book:
@@ -170,8 +175,13 @@ class MainWindow(QMainWindow):
         self.src_label.setStyleSheet(f"background: {theme.PANEL}; border: 1px solid {theme.LINE};"
                                      "border-radius: 6px; padding: 8px;")
         v.addWidget(self.src_label)
+        self.src_app = muted()
+        v.addWidget(self.src_app)
         change = QPushButton("Change folder…")
-        change.clicked.connect(self.pick_source)
+        self.src_menu = QMenu(change)
+        self.src_menu.setToolTipsVisible(True)
+        self.src_menu.aboutToShow.connect(self._fill_source_menu)
+        change.setMenu(self.src_menu)
         v.addWidget(change)
         self.src_count = muted("Not scanned yet")
         v.addWidget(self.src_count)
@@ -517,7 +527,15 @@ class MainWindow(QMainWindow):
 
     # ---- adding books ---------------------------------------------------------
     def _show_source(self):
-        self.src_label.setText(self.settings.kindle_dir.replace(str(Path.home()), "~"))
+        # Let long paths (the Store app's has no spaces) wrap after \ / and _
+        shown = home_short(self.settings.kindle_dir)
+        for ch in ("\\", "/", "_"):
+            shown = shown.replace(ch, ch + "\u200b")
+        self.src_label.setText(shown)
+        self.src_label.setToolTip(self.settings.kindle_dir)
+        app = kindle.label_for(self.settings.kindle_dir)
+        self.src_app.setText(app)
+        self.src_app.setVisible(bool(app))
         folder = self._dedrm_folder()
         self.a_scan.setText("Archive && scan" if folder and self.settings.run_archiver
                             else "Scan Kindle folder")
@@ -533,13 +551,33 @@ class MainWindow(QMainWindow):
             return None
         return dedrm.inspect(s.dedrm_folder, s.archiver_name)
 
+    def _fill_source_menu(self):
+        """The Change folder menu: the Kindle folders on this computer, then a folder picker.
+
+        Rebuilt each time it opens, since a Kindle app may have made its folder since."""
+        menu = self.src_menu
+        menu.clear()
+        for f in kindle.folders():
+            act = menu.addAction(f"{f.label} \u00b7 {home_short(str(f.path))}")
+            act.setCheckable(True)
+            act.setChecked(dedrm.same_file(self.settings.kindle_dir, f.path))
+            act.setToolTip(str(f.path))
+            act.triggered.connect(lambda _on=False, p=str(f.path): self.set_source(p))
+        if menu.actions():
+            menu.addSeparator()
+        menu.addAction("Choose another folder\u2026", self.pick_source)
+
     def pick_source(self):
         d = QFileDialog.getExistingDirectory(self, "Kindle content folder", self.settings.kindle_dir)
         if d:
-            self.settings.kindle_dir = d
-            self.save_settings()
-            self._show_source()
-            self.scan()
+            self.set_source(d)
+
+    def set_source(self, path: str):
+        """Use another Kindle folder and scan it."""
+        self.settings.kindle_dir = path
+        self.save_settings()
+        self._show_source()
+        self.scan()
 
     def scan(self):
         folder = self._dedrm_folder()
@@ -557,7 +595,7 @@ class MainWindow(QMainWindow):
         found = detect.scan(src)
         new = self._add_found(found)
         fresh = sum(1 for f in found if str(f.path) not in self.done_keys)
-        self.src_count.setText(f"{len(found)} books found, {fresh} not converted yet")
+        self.src_count.setText(f"{len(found)} book{'' if len(found) == 1 else 's'} found, {fresh} not converted yet")
         self.log(f"scan  {src} → {len(found)} books, {new} added to the queue", "info")
 
     # ---- DeDRM tools folder: archiver ------------------------------------------------
@@ -622,7 +660,7 @@ class MainWindow(QMainWindow):
         found = detect.scan(folder.output)
         self._add_found(found)
         fresh = sum(1 for f in found if str(f.path) not in self.done_keys)
-        self.src_count.setText(f"{len(found)} archived books, {fresh} not converted yet")
+        self.src_count.setText(f"{len(found)} archived book{'' if len(found) == 1 else 's'}, {fresh} not converted yet")
         self.log(f"scan  {folder.output} → {len(found)} books", "info")
         if folder.keys and not dedrm.same_file(dedrm.extra_keyfile(self.settings.calibre_bin), folder.keyfile):
             self.log(f"Calibre's DeDRM isn't using {folder.keyfile.name}, so archived books may "
