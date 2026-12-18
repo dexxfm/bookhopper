@@ -58,6 +58,13 @@ elif cmd == "remove_format":
     b = db["books"][i]
     b["formats"] = [p for p in b["formats"] if not p.lower().endswith("." + fmt)]
     save()
+elif cmd == "set_metadata":
+    b = db["books"][rest[0]]
+    for i, a in enumerate(rest):
+        if a in ("--field", "-f"):
+            k, v = rest[i + 1].split(":", 1)
+            b[k] = v
+    save()
 elif cmd == "remove":
     db["books"].pop(rest[0], None)
     save()

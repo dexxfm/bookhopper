@@ -73,6 +73,9 @@ class QueueModel(QAbstractTableModel):
             if col == TYPE:
                 return b.kind_reason or None
             if col == TITLE:
+                if b.title_unknown:
+                    return (f"{b.title} is the book's Amazon ID: no title was found in its files "
+                            f"yet. It changes to the real title when Calibre imports it.\n{b.path}")
                 return str(b.path)
             if col == OUTPUT and b.cbz_options is not None:
                 flags = " ".join(cbz_args(None, b.cbz_options)) or "plugin defaults"
@@ -84,6 +87,12 @@ class QueueModel(QAbstractTableModel):
                 return QColor(theme.WARN if b.drm == "failed" else theme.MUTED)
             if col == TYPE and not b.kind:
                 return QColor(theme.MUTED)
+            if col == TITLE and b.title_unknown:
+                return QColor(theme.MUTED)
+        if role == Qt.FontRole and col == TITLE and b.title_unknown:
+            f = QFont()
+            f.setItalic(True)
+            return f
         if role == Qt.FontRole and col == OUTPUT:
             f = QFont()
             f.setBold(True)

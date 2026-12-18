@@ -47,7 +47,7 @@ def muted(text: str = "") -> QLabel:
 
 def book_from(found: detect.Found) -> Book:
     return Book(path=found.path, title=found.title, source_fmt=found.fmt,
-                asin=found.asin, drm=found.drm)
+                asin=found.asin, drm=found.drm, author=found.author)
 
 
 class DropFrame(QFrame):
