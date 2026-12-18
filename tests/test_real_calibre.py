@@ -81,7 +81,7 @@ def test_pipeline_with_real_calibre(app, tmp_path, monkeypatch):
     assert w.plugin_status["cbz"].installed is not None, w.plugin_status["cbz"]
 
     w.scan()
-    w.run_all()
+    w.run_checked()
     wait_until(lambda: not w.manager.running, 240000)
     by = {b.path.name: b for b in w.model.books}
     nemo, moby = by["nemo.epub"], by["moby.epub"]

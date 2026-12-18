@@ -115,6 +115,12 @@ that path is saved.
 
 Each book goes through up to four stages. You can turn each one on or off in the left panel.
 
+**Choosing what runs.** Each book in the queue has a checkbox, and the box at the top of that
+column checks or unchecks them all (it shows a dash when only some are checked). **Run pipeline**
+runs the checked books; its count says how many. New books come in checked, books that finish are
+unchecked, so the next run only picks up what's left; check a finished book to run it again.
+Space checks or unchecks the selected rows, and the right-click menu has Check / Uncheck.
+
 | Stage | Command | Notes |
 |---|---|---|
 | 1 · Import | `calibredb add <book>` | KFX Input gathers the Kindle for PC sidecar files |
