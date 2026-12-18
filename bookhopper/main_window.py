@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import copy
 import html
+import json
 from pathlib import Path
 
 from PySide6.QtCore import QProcess, QSettings, Qt, QTime, QUrl, Signal
@@ -112,6 +113,9 @@ class MainWindow(QMainWindow):
         self.lookup = TitleLookup(self)
         self.lookup.found.connect(self._title_found)
         self.lookup.missed.connect(self._title_missed)
+        self.lookup.changed.connect(self._update_counts)
+        # Titles found on Amazon before, by ASIN, so they're never looked up twice
+        self.found_titles: dict[str, dict] = self._load_titles()
 
         self.setWindowTitle("Bookhopper — Kindle → Calibre")
         self.resize(1440, 860)
@@ -700,6 +704,13 @@ class MainWindow(QMainWindow):
         self._update_counts()
         added = [b for b in self.model.books if id(b) not in known]
         unknown = [b for b in added if b.title_unknown]
+        known_before = [b for b in unknown if b.asin in self.found_titles]
+        for b in known_before:
+            self._apply_title(b, **self.found_titles[b.asin])
+        if known_before:
+            self.log(f"{len(known_before)} title{'s' if len(known_before) != 1 else ''} from "
+                     "earlier Amazon lookups", "info")
+        unknown = [b for b in unknown if b.title_unknown]
         if unknown:
             files = kfxmeta.library_files()
             self.log(f"Kindle library list: {files[0]}" if files else
@@ -714,28 +725,43 @@ class MainWindow(QMainWindow):
 
     # ---- titles from Amazon ---------------------------------------------------------
     def look_up(self, books: list[Book]):
-        """Look books up on Amazon by ASIN with Calibre's fetch-ebook-metadata."""
+        """Look books up on Amazon by ASIN, all in one Calibre process (see lookup.py)."""
         books = [b for b in books if b.asin]
         if not books:
             return
-        exe = self.tools.get("fetch-ebook-metadata")
+        exe = self.tools.get("calibre-debug")
         if not exe:
-            self.log("Can't look titles up: Calibre's fetch-ebook-metadata wasn't found. "
+            self.log("Can't look titles up: Calibre's calibre-debug wasn't found. "
                      "Set the Calibre folder in Settings.", "warn")
             return
         n = self.lookup.add(books, exe)
         if n:
-            self.log(f"looking up {n} title{'s' if n != 1 else ''} on Amazon by ASIN "
-                     "(Calibre's metadata download)", "info")
+            self.log(f"looking up {n} title{'s' if n != 1 else ''} on Amazon by ASIN (Calibre's "
+                     "metadata download; the first one waits for Calibre to start)", "info")
 
-    def _title_found(self, book: Book, title: str, authors: list):
-        old = book.title
+    def _load_titles(self) -> dict[str, dict]:
+        try:
+            data = json.loads(self.store.value("found_titles", "{}") or "{}")
+        except (TypeError, ValueError):
+            return {}
+        if not isinstance(data, dict):
+            return {}
+        return {k: v for k, v in data.items()
+                if isinstance(v, dict) and isinstance(v.get("title"), str) and v["title"]}
+
+    def _apply_title(self, book: Book, title: str, authors: list | None = None):
         book.title = title
         if authors:
             book.author = " & ".join(authors)
         self.model.refresh(book)
         if book is self.current:
             self._show_book(book)
+
+    def _title_found(self, book: Book, title: str, authors: list):
+        old = book.title
+        self._apply_title(book, title, authors)
+        self.found_titles[book.asin] = {"title": title, "authors": list(authors)}
+        self.store.setValue("found_titles", json.dumps(self.found_titles))
         by = f" by {book.author}" if authors else ""
         self.log(f"{book.asin} → {title}{by}", "info")
         if book.status == DONE and detect.looks_like_id(old, book.asin):
@@ -827,6 +853,9 @@ class MainWindow(QMainWindow):
                   (ATTENTION, "need attention"), (FAILED, "failed")] if c.get(k)]
         if self.model.books:
             parts.append(f"{len(self.model.checked())} of {len(self.model.books)} checked")
+        if self.lookup.pending:
+            n = self.lookup.pending
+            parts.append(f"looking up {n} title{'s' if n != 1 else ''}")
         self.summary.setText(" · ".join(parts) or "Queue is empty")
         self.workers_label.setText(f"Workers: {self.settings.workers}    "
                                    f"Library: {self.settings.library.replace(str(Path.home()), '~')}")
@@ -935,7 +964,7 @@ class MainWindow(QMainWindow):
         m.addSeparator()
         ids = [b for b in books if b.asin]
         a = m.addAction("Look up title on Amazon", lambda: self.look_up(ids))
-        a.setEnabled(bool(ids) and bool(self.tools.get("fetch-ebook-metadata")))
+        a.setEnabled(bool(ids) and bool(self.tools.get("calibre-debug")))
         m.addSeparator()
         fmt = m.addMenu("Output as")
         for text, val in OUTPUT_CHOICES[:3]:

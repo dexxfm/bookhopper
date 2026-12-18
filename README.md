@@ -10,7 +10,7 @@ the result to your Calibre library.
 
 - Python 3.10+
 - [Calibre](https://calibre-ebook.com) with its command-line tools (`calibredb`, `ebook-convert`,
-  `ebook-meta`, `calibre-customize`, `fetch-ebook-metadata`)
+  `ebook-meta`, `calibre-customize`, `calibre-debug`)
 - Calibre plugins:
   - **DeDRM** (noDRM or a newer fork), only needed if you want the app to remove DRM. Use the copy
     Calibre has, or point Bookhopper at a DeDRM tools folder (see [Removing DRM](#removing-drm)).
@@ -171,17 +171,25 @@ directly (a small Ion reader in `kfxmeta.py`); encrypted parts are skipped, so a
 metadata is only in its encrypted pages keeps its ID until Calibre imports it.
 
 **Looking titles up on Amazon.** Books that still show only their ID after a scan are looked up
-by ASIN with Calibre's own metadata download, one at a time in the background:
+by ASIN with Calibre's Amazon.com metadata source, the same one as Edit metadata → Download
+metadata, which searches amazon.com. A title it finds replaces the ID in the queue, is used when
+the book is imported, and is remembered, so later scans don't look it up again. Right-click →
+**Look up title on Amazon** looks up any book with an ASIN again, and Settings → Output rules turns
+the automatic lookup off. The log says which Kindle library list was read during a scan, or that
+none was found.
+
+Amazon blocks anything that isn't a web browser, so since Calibre 9.17 that source fetches pages
+with a hidden browser, which takes a while to start. Bookhopper looks every book up in one Calibre
+process, so the browser starts once, and each title shows as soon as it's found:
 
 ```bash
-fetch-ebook-metadata -I amazon:B00ABC1234 -p Amazon.com -o
+calibre-debug --run-without-debug bookhopper/calibre_lookup.py B00ABC1234 B00DEF5678
 ```
 
-That is Calibre's Amazon.com metadata source, the same one as Edit metadata → Download metadata,
-and it searches amazon.com. A title it finds replaces the ID in the queue and is used when the book
-is imported. Right-click → **Look up title on Amazon** looks up any book with an ASIN, and
-Settings → Output rules turns the automatic lookup off. The log says which Kindle library list
-was read during a scan, or that none was found.
+The first book still waits for the browser (and, the first time ever, for Calibre to download
+it). For faster but less exact lookups, Calibre can search with a search engine instead:
+Preferences → Metadata download → Amazon.com → Configure → *Server*. If Amazon starts asking for a
+sign in, it has seen too many lookups: wait a while and right-click → Look up title on Amazon.
 
 | Stage | Command | Notes |
 |---|---|---|
@@ -235,7 +243,8 @@ bookhopper/
   kindle.py           the Kindle book folders on this computer (Store app, PC, OneDrive, Mac)
   detect.py           scanning folders, sniffing format and DRM, comic or book
   kfxmeta.py          title and author from KFX files and Kindle's library list
-  lookup.py           looks titles up on Amazon by ASIN with fetch-ebook-metadata
+  lookup.py           looks titles up on Amazon by ASIN, many books per Calibre process
+  calibre_lookup.py   runs inside Calibre (calibre-debug): Calibre's Amazon source for each ASIN
   pipeline.py         the steps for one book, as a generator (no Qt, unit-tested)
   runner.py           runs those steps with QProcess; per-library lock; worker pool
   queue_model.py      the queue table
@@ -253,14 +262,15 @@ tests/
   test_plugin.py      the plugin's name, format and options page, and the zip build
   test_dedrm.py       DeDRM tools folders, the archiver command, DeDRM's extra key file
   test_kfxmeta.py     KFX titles: Ion metadata, containers, .kfx-zip, Kindle's library list
-  test_lookup.py      looking titles up by ASIN, the OPF it prints, the setting and menu
+  test_lookup.py      looking titles up by ASIN: one process, remembered titles, setting and menu
   test_kindle.py      finding Kindle folders, their order and labels
   test_plugins.py     finding plugin zips (Calibre2, Portable, Downloads, settings folder)
   test_real_calibre.py  the whole pipeline on a real Calibre (skipped if it isn't installed)
   test_release_tracker.py  the tracker issue's layout
   test_gui.py         the real window and QProcess pipeline against fake Calibre tools
   fakebin/            stand-ins for calibredb, ebook-convert, ebook-meta, calibre-customize,
-                      fetch-ebook-metadata
+                      calibre-debug
+  fakecalibre/        the bits of Calibre calibre_lookup.py imports, for calibre-debug's fake
 ```
 
 Run the tests:

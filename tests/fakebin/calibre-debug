@@ -1,0 +1,17 @@
+#!/usr/bin/env python3
+"""Fake calibre-debug: runs the given script with tests/fakecalibre as the calibre package."""
+import os
+import runpy
+import sys
+from pathlib import Path
+
+args = sys.argv[1:]
+if args[:1] != ["--run-without-debug"] or len(args) < 2 or not args[1].endswith(".py"):
+    sys.exit("usage: calibre-debug --run-without-debug script.py args")
+runs = os.environ.get("BOOKHOPPER_FAKE_RUNS")
+if runs:
+    with open(runs, "a") as f:
+        f.write(" ".join(args[2:]) + "\n")
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "fakecalibre"))
+sys.argv = args[1:]
+runpy.run_path(args[1], run_name="__main__")

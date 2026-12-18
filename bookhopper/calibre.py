@@ -7,7 +7,7 @@ import shutil
 import sys
 from pathlib import Path
 
-TOOLS = ("calibredb", "ebook-convert", "ebook-meta", "calibre-customize", "fetch-ebook-metadata")
+TOOLS = ("calibredb", "ebook-convert", "ebook-meta", "calibre-customize", "calibre-debug")
 
 
 def install_dirs() -> list[str]:
@@ -165,34 +165,34 @@ class _Blank(dict):
 
 
 # ---- looking a book up online ----------------------------------------------------------------
-# fetch-ebook-metadata is Calibre's "Download metadata" on the command line. With an amazon:
-# identifier its Amazon.com source searches amazon.com for the ASIN (amazon_uk:, amazon_de: and
-# so on would search other stores).
-AMAZON_SOURCE = "Amazon.com"
-LOOKUP_TIMEOUT = 30
+# Calibre's Amazon.com metadata source (Edit metadata → Download metadata) finds a book by ASIN.
+# Since Calibre 9.17 it fetches pages with a hidden browser that lives as long as the process
+# that started it, so every book is looked up in one Calibre process running calibre_lookup.py:
+# the browser starts once. An amazon: identifier searches amazon.com.
+LOOKUP_SCRIPT = Path(__file__).with_name("calibre_lookup.py")
+LOOKUP_TIMEOUT = 60          # per book, inside Calibre
+LOOKUP_BATCH = 100           # books per Calibre process
+_LOOKUP_PREFIX = "BOOKHOPPER "
 
 
-def lookup_args(asin: str, timeout: int = LOOKUP_TIMEOUT) -> list[str]:
-    return ["-I", f"amazon:{asin}", "-p", AMAZON_SOURCE, "-o", "-d", str(timeout)]
+def lookup_args(asins: list[str]) -> list[str]:
+    """calibre-debug's arguments to look these ASINs up."""
+    return ["--run-without-debug", str(LOOKUP_SCRIPT), *asins]
 
 
-_DC = "{http://purl.org/dc/elements/1.1/}"
-
-
-def parse_opf(out: str) -> dict:
-    """Title and authors from the OPF `fetch-ebook-metadata -o` prints; {} if there is none."""
-    import xml.etree.ElementTree as ET
-    start = min((i for i in (out.find("<?xml"), out.find("<package")) if i >= 0), default=-1)
-    end = out.rfind("</package>")
-    if start < 0 or end < 0:
-        return {}
+def parse_lookup_line(line: str) -> dict | None:
+    """{"asin", "title", "authors"} or {"asin", "error"} from a line calibre_lookup.py printed."""
+    line = line.strip()
+    if not line.startswith(_LOOKUP_PREFIX):
+        return None
     try:
-        root = ET.fromstring(out[start:end + len("</package>")].encode("utf-8"))
-    except ET.ParseError:
-        return {}
-    title = (root.findtext(f".//{_DC}title") or "").strip()
-    authors = [a.text.strip() for a in root.iter(f"{_DC}creator")
-               if a.text and a.text.strip() and a.get("{http://www.idpf.org/2007/opf}role", "aut") == "aut"]
-    if not title or title.lower() == "unknown":
-        return {}
-    return {"title": title, "authors": authors}
+        data = json.loads(line[len(_LOOKUP_PREFIX):])
+    except ValueError:
+        return None
+    if not isinstance(data, dict) or not data.get("asin"):
+        return None
+    title = str(data.get("title") or "").strip()
+    if title:
+        authors = [str(a).strip() for a in data.get("authors") or [] if str(a).strip()]
+        return {"asin": data["asin"], "title": title, "authors": authors}
+    return {"asin": data["asin"], "error": str(data.get("error") or "No results found")}
