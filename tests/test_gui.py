@@ -320,4 +320,91 @@ def test_checkboxes_choose_what_runs(app, tmp_path):
     # Ticking a finished book runs it again.
     m.set_checked([moby], True)
     assert w.to_run() == [moby]
+FAKE_ARCHIVER = r'''#!/usr/bin/env python3
+"""Stand-in for MSIXKFXArchiver: one .kfx-zip per Kindle book folder, plus a key file."""
+import os, sys
+from pathlib import Path
+content, out, keyfile = (Path(a) for a in sys.argv[1:4])
+out.mkdir(parents=True, exist_ok=True)
+Path("cwd.txt").write_text(os.getcwd())
+keys = []
+for d in sorted(content.iterdir()):
+    if d.is_dir():
+        (out / f"{d.name}.kfx-zip").write_bytes(b"LOCKED" + b"x" * 4000)
+        keys.append(f"{d.name}$secret_key:{'ab' * 16}")
+        print(f"Archived {d.name}", flush=True)
+keyfile.write_text("\n".join(keys) + "\n")
+'''
+
+
+def test_dedrm_tools_folder_archives_then_imports(app, tmp_path, monkeypatch):
+    from PySide6.QtWidgets import QPushButton
+    from bookhopper import dedrm
+    from bookhopper.settings_dialog import SettingsDialog
+    from tests.test_dedrm import tools_folder
+    cfg = tmp_path / "calibre"
+    (cfg / "plugins").mkdir(parents=True)
+    (cfg / "global.py.json").write_text("{}")
+    monkeypatch.setenv("CALIBRE_CONFIG_DIRECTORY", str(cfg))
+    monkeypatch.setattr(dedrm, "can_run_archiver", lambda: True)
+    tools = tools_folder(tmp_path, exes=(), keys=False)
+    exe = tools / "MSIXKFXArchiverFake.exe"
+    exe.write_text(FAKE_ARCHIVER)
+    exe.chmod(0o755)
+    k = tmp_path / "kindle"
+    for name in ("B00NEMO001_EBOK", "B00MOBY001_EBOK"):
+        (k / name).mkdir(parents=True)
+
+    w = make_window(tmp_path, dedrm_method="folder", dedrm_folder=str(tools))
+    assert w.a_scan.text() == "Archive && scan"
+    assert "DeDRM_toolsv2" in w.stage_notes["remove_drm"].text()
+    w.scan()
+    wait_until(lambda: w._archiver_proc is None and len(w.model.books) == 2)
+    assert (tools / "cwd.txt").read_text() == str(tools)     # run from its own folder
+    assert {b.path.name for b in w.model.books} == {"B00NEMO001_EBOK.kfx-zip", "B00MOBY001_EBOK.kfx-zip"}
+    assert all(b.source_fmt == "KFX-ZIP" for b in w.model.books)
+    log = w.log_view.toPlainText()
+    assert "MSIXKFXArchiverFake.exe" in log and "Archived B00NEMO001_EBOK" in log
+    assert "2 archived books" in w.src_count.text()
+    assert "isn't using oldbooks.k4i" in log
+
+    # Settings: the folder's plugin, archiver and key file; one click points DeDRM at the keys.
+    wait_until(lambda: "DeDRM" in w.plugin_status and w.plugin_status["DeDRM"].checked)
+    dlg = SettingsDialog(w.settings, w.tools, w.plugin_status, w.check_tools, w.install_plugin, w)
+    w._dialog = dlg
+    assert dlg.dedrm_method.currentData() == "folder" and not dlg.dedrm_box.isHidden()
+    assert dlg.dedrm_summary.text() == ("DeDRM_plugin.zip 10.0.36 · MSIXKFXArchiverFake.exe · "
+                                        "oldbooks.k4i (2 book keys)")
+    assert dlg.archiver.currentText() == "MSIXKFXArchiverFake.exe"
+    assert "no extra key file" in dlg.keyfile_status.text() and dlg.keyfile_btn.isEnabled()
+    edit, status, _install = dlg.plugin_rows["DeDRM"]
+    assert edit.text() == str(tools / "DeDRM_plugin.zip")
+    dlg.keyfile_btn.click()
+    assert dedrm.same_file(dedrm.extra_keyfile(), tools / "oldbooks.k4i")
+    assert "uses oldbooks.k4i" in dlg.keyfile_status.text() and not dlg.keyfile_btn.isEnabled()
+    shot = os.environ.get("BOOKHOPPER_DEDRM_SHOT")
+    if shot:
+        dlg.resize(820, 1000)
+        dlg.show()
+        from PySide6.QtWidgets import QScrollArea
+        dlg.findChild(QScrollArea).ensureWidgetVisible(dlg.keyfile_btn)
+        app.processEvents()
+        dlg.grab().save(shot)
+
+    # Back to Calibre's own plugin: the folder's settings hide, nothing else changes.
+    dlg.dedrm_method.setCurrentIndex(dlg.dedrm_method.findData("calibre"))
+    assert dlg.dedrm_box.isHidden() and not dlg.dedrm_calibre_note.isHidden()
+    dlg.dedrm_method.setCurrentIndex(dlg.dedrm_method.findData("folder"))
+    s = dlg.result_settings()
+    assert (s.dedrm_method, s.dedrm_folder, s.archiver_name) == ("folder", str(tools), "MSIXKFXArchiverFake.exe")
+    dlg.close()
+    w._dialog = None
+    assert not [b for b in dlg.findChildren(QPushButton) if b.text() == "Run this book"]
+
+    # The archived books go through Calibre (where DeDRM decrypts them) and convert.
+    w.log_view.clear()
+    w.run_books(list(w.model.books))
+    wait_until(lambda: not w.manager.running)
+    assert [b.status for b in w.model.books] == ["done", "done"], [b.message for b in w.model.books]
+    assert "isn't using oldbooks.k4i" not in w.log_view.toPlainText()
     w.close()
