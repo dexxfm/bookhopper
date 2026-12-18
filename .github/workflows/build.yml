@@ -3,6 +3,7 @@ name: Tests and Windows build
 on:
   push:
     branches: [main]
+    tags: ["v*"]
   pull_request:
   workflow_dispatch:
 
@@ -37,7 +38,7 @@ jobs:
       - run: python -m pytest -q -p no:cacheprovider
 
   exe:
-    name: Windows program
+    name: Windows program and installer
     needs: test
     runs-on: windows-latest
     steps:
@@ -50,7 +51,7 @@ jobs:
         id: version
         shell: bash
         run: echo "version=$(python -c 'import bookhopper; print(bookhopper.__version__)')" >> "$GITHUB_OUTPUT"
-      - name: Build
+      - name: Build the program
         run: pyinstaller --noconfirm packaging/bookhopper.spec
       - name: Start it and check its files
         shell: pwsh
@@ -68,8 +69,54 @@ jobs:
       - name: Size
         shell: pwsh
         run: "'{0:N0} MB' -f ((Get-ChildItem dist\\Bookhopper -Recurse | Measure-Object Length -Sum).Sum / 1MB)"
+      - name: Build the installer
+        shell: pwsh
+        run: packaging/build.ps1 -SkipExe
+      - name: Check the installer's tables (ICE validation)
+        shell: pwsh
+        run: wix msi validate "dist/Bookhopper-${{ steps.version.outputs.version }}.msi"
+      - name: Install, upgrade, downgrade and uninstall it
+        shell: pwsh
+        run: |
+          # A second installer with a higher version, to test the upgrade
+          packaging/build.ps1 -SkipExe -Version 99.0.0
+          packaging/test_msi.ps1 -Old "dist/Bookhopper-${{ steps.version.outputs.version }}.msi" -New dist/Bookhopper-99.0.0.msi
       - uses: actions/upload-artifact@v4
         with:
           name: Bookhopper-${{ steps.version.outputs.version }}-windows
           path: dist/Bookhopper
           if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Bookhopper-${{ steps.version.outputs.version }}-msi
+          path: dist/Bookhopper-${{ steps.version.outputs.version }}.msi
+          if-no-files-found: error
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+
+  release:
+    name: GitHub release
+    needs: exe
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    env:
+      VERSION: ${{ needs.exe.outputs.version }}
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - name: The tag matches the version
+        run: |
+          if [ "$GITHUB_REF_NAME" != "v$VERSION" ]; then
+            echo "Tag $GITHUB_REF_NAME doesn't match bookhopper.__version__ $VERSION"; exit 1
+          fi
+      - uses: actions/download-artifact@v4
+        with:
+          path: artifacts
+      - name: Create the release
+        run: |
+          cd artifacts
+          (cd "Bookhopper-$VERSION-windows" && zip -qr "../Bookhopper-$VERSION-windows.zip" .)
+          gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --verify-tag \
+            --title "Bookhopper $VERSION" --generate-notes \
+            "Bookhopper-$VERSION-msi/Bookhopper-$VERSION.msi" "Bookhopper-$VERSION-windows.zip"
