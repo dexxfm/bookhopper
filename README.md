@@ -294,7 +294,9 @@ Planned work is tracked in the [release tracker](https://github.com/dexxfm/bookh
 each release is a milestone, and the tracker lists its issues, how many are done, and the pull
 requests working on them. It's rebuilt by a GitHub Action (`.github/workflows/release-tracker.yml`)
 whenever an issue, pull request or milestone changes; `python scripts/release_tracker.py --print`
-shows the same thing locally.
+shows the same thing locally. Once the tracker issue is closed the Action leaves it alone and
+doesn't open a new one; reopen it to track again, or run the script with `--create` to start a
+fresh tracker.
 
 How work flows:
 1. Anything new gets an issue (Feature or Bug template), and a milestone once it's planned.
