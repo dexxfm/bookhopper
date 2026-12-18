@@ -1,11 +1,7 @@
 <!--
   The Bookhopper installer (WiX Toolset 5). It installs the PyInstaller folder
   (dist\Bookhopper, see bookhopper.spec) into Program Files\Bookhopper for all users.
-
-    dotnet tool install --global wix --version 5.0.2
-    wix extension add -g WixToolset.UI.wixext/5.0.2
-    wix build packaging/bookhopper.wxs -arch x64 -ext WixToolset.UI.wixext
-        -d Version=0.1.0 -bindpath app=dist/Bookhopper -o dist/Bookhopper-0.1.0.msi
+  packaging\build.ps1 builds it (and installs WiX 5.0.2 and its UI extension if needed).
 
   UpgradeCode must never change: it is how a new version finds and replaces the old one.
   Settings are kept in the user's registry (HKCU\Software\Bookhopper), which the installer
