@@ -6,17 +6,18 @@ import html
 import json
 from pathlib import Path
 
-from PySide6.QtCore import QProcess, QSettings, Qt, QTime, QUrl, Signal
+from PySide6.QtCore import QProcess, QSettings, QSize, Qt, QTime, QUrl, Signal
 from PySide6.QtGui import QAction, QDesktopServices, QGuiApplication, QKeySequence
 from PySide6.QtWidgets import (QAbstractItemView, QCheckBox, QComboBox, QFileDialog, QFrame,
-                               QHBoxLayout, QHeaderView, QLabel, QMainWindow, QMenu,
+                               QHBoxLayout, QHeaderView, QLabel, QMainWindow, QMenu, QMessageBox,
                                QPlainTextEdit, QPushButton, QScrollArea, QSizePolicy, QTableView,
-                               QToolBar,
+                               QToolBar, QToolButton,
                                QVBoxLayout, QWidget)
 
-from . import calibre, dedrm, detect, kfxmeta, kindle, plugins, theme
+from . import __version__, calibre, dedrm, detect, kfxmeta, kindle, plugins, theme
 from .cbz_widget import CbzOptions
 from .config import CBZ_OPTIONS_SINCE, Settings, cbz_args, cbz_values, expand
+from .icon import app_icon
 from .lookup import TitleLookup
 from .models import ATTENTION, DONE, FAILED, QUEUED, RUNNING, STAGES, Book
 from .queue_model import CHECK, STATUS, TITLE, CheckDelegate, CheckHeader, QueueModel, StatusDelegate
@@ -24,6 +25,7 @@ from .runner import Manager, _quote
 from .settings_dialog import SettingsDialog
 
 CUSTOM = "cbz-custom"
+REPO_URL = "https://github.com/dexxfm/bookhopper"
 OUTPUT_CHOICES = [("Follow setting", ""), ("EPUB", "epub"), ("CBZ", "cbz"),
                   ("CBZ, custom options", CUSTOM)]
 
@@ -118,6 +120,7 @@ class MainWindow(QMainWindow):
         self.found_titles: dict[str, dict] = self._load_titles()
 
         self.setWindowTitle("Bookhopper — Kindle → Calibre")
+        self.setWindowIcon(app_icon())
         self.resize(1440, 860)
         self.setAcceptDrops(True)
         self._build_toolbar()
@@ -145,6 +148,17 @@ class MainWindow(QMainWindow):
         tb.setMovable(False)
         tb.setToolButtonStyle(Qt.ToolButtonTextOnly)
         self.addToolBar(tb)
+        self.brand = QToolButton()
+        self.brand.setObjectName("brand")
+        self.brand.setIcon(app_icon())
+        self.brand.setIconSize(QSize(28, 28))
+        self.brand.setText("Bookhopper")
+        self.brand.setToolButtonStyle(Qt.ToolButtonTextBesideIcon)
+        self.brand.setToolTip("About Bookhopper")
+        self.brand.setAutoRaise(True)
+        self.brand.clicked.connect(self.about)
+        tb.addWidget(self.brand)
+        tb.addSeparator()
         a_add = QAction("+  Add files…", self, shortcut=QKeySequence.Open, triggered=self.add_files)
         self.a_scan = a_scan = QAction("Scan Kindle folder", self, shortcut="Ctrl+R", triggered=self.scan)
         self.a_run = QAction("▶  Run pipeline", self, shortcut="Ctrl+Return", triggered=self.run_checked)
@@ -164,6 +178,17 @@ class MainWindow(QMainWindow):
         self._fill_libraries()
         tb.addAction(QAction("Settings", self, shortcut=QKeySequence.Preferences,
                              triggered=self.open_settings))
+
+    def about(self):
+        box = QMessageBox(self)
+        box.setWindowTitle("About Bookhopper")
+        box.setIconPixmap(app_icon().pixmap(96, 96))
+        box.setTextFormat(Qt.RichText)
+        box.setText(f"<h3>Bookhopper {__version__}</h3>"
+                    "<p>Imports Kindle books into Calibre, removes their DRM with DeDRM, and "
+                    "converts them to EPUB or CBZ.</p>"
+                    f'<p><a href="{REPO_URL}">{REPO_URL}</a></p>')
+        box.exec()
 
     def _build_side(self) -> QWidget:
         side = QFrame()
