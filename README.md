@@ -39,6 +39,35 @@ the first one it finds, in that order.
 **Close Calibre before running** (or pick a library it doesn't have open), because `calibredb`
 refuses to write to a library the Calibre app is using. The app tells you when that happens.
 
+## The Windows program
+
+Bookhopper is built into a Windows program that runs without Python: `Bookhopper.exe` plus its
+`_internal` folder (a one-folder PyInstaller build, which starts quickly and is what the installer
+will install). It finds Calibre the same way as when run from source (`C:\Program Files\Calibre2`,
+or the folder set in Settings). It doesn't need Python for DRM removal either: that runs in
+Calibre's DeDRM plugin, and a DeDRM tools folder's archiver is an `.exe` of its own.
+
+Every push to `main` and every pull request runs the tests on Linux and Windows, then builds the
+program on Windows, starts it to check it has all its files, checks the version in its
+properties, and keeps it as the run's **Bookhopper-<version>-windows** download (Actions → the
+run → Artifacts).
+
+To build it yourself, on Windows, from the repository folder:
+
+```bash
+pip install . pyinstaller
+```
+
+```bash
+pyinstaller --noconfirm packaging/bookhopper.spec
+```
+
+That makes `dist\Bookhopper\Bookhopper.exe`. The version comes from `bookhopper/__init__.py`
+(`__version__`), which is also the package's version. The packaged program writes unexpected
+errors to `%LOCALAPPDATA%\Bookhopper\crash.log`, since it has no console, and shows where.
+Programs it starts (Calibre's tools, the archiver) don't inherit its Qt settings or folder, so they
+use their own DLLs.
+
 ## The CBZ Output plugin
 
 Calibre has no CBZ output format of its own. `calibre-plugin/cbz_output/` is a Calibre plugin that
@@ -268,11 +297,15 @@ bookhopper/
   settings_dialog.py  settings
   theme.py            dark theme
   icon.py             the icon: which SVG for which size, the QIcon the app uses
+  frozen.py           the packaged program: clean environment for tools, crash log, smoke check
   assets/             bookhopper.svg, bookhopper-small.svg, bookhopper.ico, icons/*.png
+packaging/
+  bookhopper.spec     PyInstaller build of the Windows program
+  launcher.py         what the program runs
 scripts/
   release_tracker.py  rebuilds the release tracker issue
   build_icons.py      draws the icon's PNGs and .ico from its SVGs
-.github/              issue and PR templates, the release tracker workflow
+.github/              issue and PR templates, the release tracker and build workflows
 calibre-plugin/
   cbz_output/         the CBZ Output Calibre plugin (widget.py is its Convert-dialog page)
   build.py            packs it into dist/CBZ Output.zip
@@ -281,6 +314,7 @@ tests/
   test_plugin.py      the plugin's name, format and options page, and the zip build
   test_dedrm.py       DeDRM tools folders, the archiver command, DeDRM's extra key file
   test_icon.py        the icon's SVGs, that its PNGs and .ico are current, window and About
+  test_frozen.py      the packaged program's tool environment, smoke check, crash log
   test_kfxmeta.py     KFX titles: Ion metadata, containers, .kfx-zip, Kindle's library list
   test_lookup.py      looking titles up by ASIN: one process, remembered titles, setting and menu
   test_kindle.py      finding Kindle folders, their order and labels
@@ -289,7 +323,7 @@ tests/
   test_release_tracker.py  the tracker issue's layout
   test_gui.py         the real window and QProcess pipeline against fake Calibre tools
   fakebin/            stand-ins for calibredb, ebook-convert, ebook-meta, calibre-customize,
-                      calibre-debug
+                      calibre-debug (with .cmd wrappers so Windows can run them)
   fakecalibre/        the bits of Calibre calibre_lookup.py imports, for calibre-debug's fake
 ```
 

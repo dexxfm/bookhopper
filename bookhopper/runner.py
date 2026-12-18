@@ -9,6 +9,7 @@ from PySide6.QtCore import QObject, QProcess, QRunnable, QThreadPool, Signal
 
 from . import calibre
 from .config import Settings
+from .frozen import process_env
 from .models import (ATTENTION, CONVERT, DONE, FAILED, QUEUED, RUNNING, STOPPED, Book, Call,
                      Cmd, JobError, Log, Result, Stage, Update)
 from .pipeline import plan
@@ -118,6 +119,7 @@ class Job(QObject):
         self.cmd = cmd
         self.log.emit(f"$ {cmd.tool} {' '.join(_quote(a) for a in cmd.args)}", "cmd")
         p = QProcess(self)
+        p.setProcessEnvironment(process_env())
         p.setProcessChannelMode(QProcess.MergedChannels)
         p.readyReadStandardOutput.connect(self._read)
         p.finished.connect(self._proc_done)

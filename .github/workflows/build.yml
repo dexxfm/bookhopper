@@ -1,0 +1,75 @@
+name: Tests and Windows build
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    name: Tests (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    env:
+      QT_QPA_PLATFORM: offscreen
+      PYTHONUTF8: "1"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Qt's system libraries
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y libegl1 libgl1 libxkbcommon0 libfontconfig1 libdbus-1-3
+      - run: python -m pip install -e ".[test]" pyflakes
+      - run: python -m pyflakes bookhopper tests scripts packaging/launcher.py
+      - run: python -m pytest -q -p no:cacheprovider
+
+  exe:
+    name: Windows program
+    needs: test
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: python -m pip install . pyinstaller
+      - name: Version
+        id: version
+        shell: bash
+        run: echo "version=$(python -c 'import bookhopper; print(bookhopper.__version__)')" >> "$GITHUB_OUTPUT"
+      - name: Build
+        run: pyinstaller --noconfirm packaging/bookhopper.spec
+      - name: Start it and check its files
+        shell: pwsh
+        run: |
+          $env:BOOKHOPPER_SMOKE = "$PWD\smoke.txt"
+          $p = Start-Process -FilePath dist\Bookhopper\Bookhopper.exe -Wait -PassThru
+          if (Test-Path smoke.txt) { Get-Content smoke.txt } else { Write-Output "no report written" }
+          if ($p.ExitCode -ne 0) { Write-Error "Bookhopper.exe exited with $($p.ExitCode)"; exit 1 }
+      - name: Check the version in the exe
+        shell: pwsh
+        run: |
+          $v = (Get-Item dist\Bookhopper\Bookhopper.exe).VersionInfo
+          $v | Format-List ProductName, ProductVersion, FileVersion, FileDescription
+          if ($v.ProductVersion -ne "${{ steps.version.outputs.version }}") { Write-Error "exe says $($v.ProductVersion)"; exit 1 }
+      - name: Size
+        shell: pwsh
+        run: "'{0:N0} MB' -f ((Get-ChildItem dist\\Bookhopper -Recurse | Measure-Object Length -Sum).Sum / 1MB)"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Bookhopper-${{ steps.version.outputs.version }}-windows
+          path: dist/Bookhopper
+          if-no-files-found: error

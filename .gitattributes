@@ -1,0 +1,5 @@
+# Windows runs these; keep their line endings as Windows wants them
+*.cmd text eol=crlf
+# Fake Calibre tools and scripts are run by Python on every system
+tests/fakebin/* text eol=lf
+tests/fakebin/*.cmd text eol=crlf

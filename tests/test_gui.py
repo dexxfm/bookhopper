@@ -1,9 +1,11 @@
 """Runs the real window and QProcess pipeline against the fake Calibre tools in tests/fakebin."""
 import json
 import os
+import sys
 from pathlib import Path
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+import pytest  # noqa: E402
 from PySide6.QtCore import QEventLoop, QSettings, QTimer  # noqa: E402
 
 from bookhopper.config import Settings  # noqa: E402
@@ -337,6 +339,7 @@ keyfile.write_text("\n".join(keys) + "\n")
 '''
 
 
+@pytest.mark.skipif(sys.platform == "win32", reason="the fake archiver is a Python script named .exe")
 def test_dedrm_tools_folder_archives_then_imports(app, tmp_path, monkeypatch):
     from PySide6.QtWidgets import QPushButton
     from bookhopper import dedrm
