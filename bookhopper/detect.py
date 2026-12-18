@@ -7,6 +7,8 @@ import zipfile
 from dataclasses import dataclass
 from pathlib import Path
 
+from . import kfxmeta
+
 # Files that can be a book. `.azw.res`, `.md`, `.voucher` etc. are Kindle sidecars.
 BOOK_EXTS = {".kfx", ".kfx-zip", ".azw", ".azw3", ".azw4", ".mobi", ".prc", ".epub", ".cbz"}
 FORMAT_PREFERENCE = [".kfx-zip", ".kfx", ".azw", ".azw3", ".azw4", ".mobi", ".prc", ".epub", ".cbz"]
@@ -22,6 +24,7 @@ class Found:
     asin: str
     fmt: str          # KFX, KFX-ZIP, AZW3, MOBI, EPUB, ...
     drm: str          # present | none | unknown
+    author: str = ""
 
 
 def suffix(path: Path) -> str:
@@ -45,16 +48,35 @@ def pick_main_file(folder: Path) -> Path | None:
     return files[0]
 
 
+def looks_like_id(title: str, asin: str = "") -> bool:
+    """True when a "title" is just the book's Amazon ID or file name, like B00ABC1234_EBOK."""
+    t = (title or "").strip()
+    if not t:
+        return True
+    if asin and t.upper().startswith(asin):
+        return not t[len(asin):].strip(" _-").upper() or \
+            t[len(asin):].strip(" _-").upper() in ("EBOK", "EBSP", "PDOC", "SAMPLE")
+    return bool(re.fullmatch(r"B[0-9A-Z]{9}([ _-](EBOK|EBSP|PDOC|sample))?", t, re.IGNORECASE))
+
+
 def inspect(path: Path) -> Found:
     fmt, drm, title = sniff(path)
     asin_m = _ASIN.search(path.parent.name) or _ASIN.search(path.name)
     asin = asin_m.group(1) if asin_m else ""
+    author = ""
+    if looks_like_id(title, asin):
+        # KFX keeps no title in its header, and some headers only hold the ID:
+        # ask Kindle's library list, then (for KFX) the book's own metadata.
+        meta = kfxmeta.from_library(asin) or (kfxmeta.read(path) if fmt.startswith("KFX") else {})
+        if meta.get("title"):
+            title = meta["title"]
+            author = " & ".join(meta.get("authors") or [])
     if not title:
         stem = path.name[: -len(suffix(path))] if suffix(path) else path.stem
         title = asin if asin and _ASIN.fullmatch(stem.split("_")[0]) else stem.replace("_", " ")
     if drm == "unknown" and any(path.parent.glob("*.voucher")):
         drm = "present"
-    return Found(path=path, title=title, asin=asin, fmt=fmt, drm=drm)
+    return Found(path=path, title=title, asin=asin, fmt=fmt, drm=drm, author=author)
 
 
 def scan(source: Path) -> list[Found]:
@@ -99,6 +121,9 @@ def sniff(path: Path) -> tuple[str, str, str]:
     if head.startswith(b"\xeaDRMION\xee"):
         return "KFX", "present", ""
     if head.startswith(b"CONT"):
+        return "KFX", "unknown", ""
+    if head.startswith(kfxmeta.SQLITE_MAGIC):
+        # Newer Kindle downloads: a SQLite "relational container" of KFX fragments.
         return "KFX", "unknown", ""
     if head.startswith(b"PK"):
         return ext.lstrip(".").upper() or "ZIP", _zip_drm(path), ""

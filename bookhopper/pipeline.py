@@ -82,9 +82,19 @@ def plan(book: Book, s: Settings, scratch_library: str):
             raise JobError(FAILED, "Calibre stored the book without a file")
         convert_input = formats[0]
         stored_fmt = detect.suffix(convert_input).lstrip(".").upper()
+        title, author = rec.get("title") or book.title, calibre.first_author(rec.get("authors"))
+        if detect.looks_like_id(title, book.asin) and not detect.looks_like_id(book.title, book.asin):
+            # Calibre couldn't read the title (it used the file name); we found it while scanning.
+            title, author = book.title, book.author or author
+            fields = ["--field", f"title:{title}"]
+            if book.author:
+                fields += ["--field", f"authors:{book.author}"]
+            r = yield _db(lib, "set_metadata", str(book_id), *fields)
+            _check_db(r, "calibredb set_metadata")
+            yield Log(f"Calibre stored #{book_id} as {rec.get('title')!r}; set the title to {title!r}")
         yield Update({
-            "title": rec.get("title") or book.title,
-            "author": calibre.first_author(rec.get("authors")),
+            "title": title,
+            "author": author,
             "tags": rec.get("tags") or [],
             "series": rec.get("series") or "",
             "series_index": rec.get("series_index"),
@@ -95,6 +105,8 @@ def plan(book: Book, s: Settings, scratch_library: str):
         r = yield Cmd("ebook-meta", [str(source)])
         if r.code == 0:
             meta = calibre.parse_ebook_meta(r.out)
+            if detect.looks_like_id(meta.get("title") or "", book.asin):
+                meta["title"] = None        # keep the title found while scanning
             yield Update({k: v for k, v in {
                 "title": meta.get("title"),
                 "author": calibre.first_author(meta.get("authors")),

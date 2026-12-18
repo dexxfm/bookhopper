@@ -39,6 +39,12 @@ class Book:
     output_path: Path | None = None
 
     @property
+    def title_unknown(self) -> bool:
+        """The title is only the Amazon ID (or file name): the real one hasn't been found."""
+        from .detect import looks_like_id
+        return looks_like_id(self.title, self.asin)
+
+    @property
     def key(self) -> str:
         return str(self.path)
 

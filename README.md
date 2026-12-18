@@ -153,6 +153,16 @@ runs the checked books; its count says how many. New books come in checked, book
 unchecked, so the next run only picks up what's left; check a finished book to run it again.
 Space checks or unchecks the selected rows, and the right-click menu has Check / Uncheck.
 
+**Titles.** Kindle names its files after the book's Amazon ID (ASIN), such as
+`B00ABC1234_EBOK.azw`. Bookhopper reads the real title and author from, in order: the book's own
+header (MOBI/AZW), then Kindle's library list (`KindleSyncMetadataCache.xml` in Kindle for PC's
+`Cache` folder, or in the Store app's `LocalState`), then for KFX the book's own metadata (the
+`.md` file beside it, the `.kfx-zip` archive, or the KFX container itself). If none of them has it, the queue shows the
+ID in grey italics (hover for why). After the import, if Calibre's record is named after the ID too
+but Bookhopper found the title, `calibredb set_metadata` fixes the record. KFX metadata is read
+directly (a small Ion reader in `kfxmeta.py`); encrypted parts are skipped, so a book whose
+metadata is only in its encrypted pages keeps its ID until Calibre imports it.
+
 | Stage | Command | Notes |
 |---|---|---|
 | 1 · Import | `calibredb add <book>` | KFX Input gathers the Kindle for PC sidecar files |
@@ -203,6 +213,7 @@ bookhopper/
   plugins.py          finding plugin zips, reading `calibre-customize -l`
   dedrm.py            DeDRM tools folders: archiver, oldbooks.k4i, Calibre's DeDRM settings
   detect.py           scanning folders, sniffing format and DRM, comic or book
+  kfxmeta.py          title and author from KFX files and Kindle's library list
   pipeline.py         the steps for one book, as a generator (no Qt, unit-tested)
   runner.py           runs those steps with QProcess; per-library lock; worker pool
   queue_model.py      the queue table
@@ -219,6 +230,7 @@ tests/
   test_core.py        parsing, detection and every pipeline path with fake results
   test_plugin.py      the plugin's name, format and options page, and the zip build
   test_dedrm.py       DeDRM tools folders, the archiver command, DeDRM's extra key file
+  test_kfxmeta.py     KFX titles: Ion metadata, containers, .kfx-zip, Kindle's library list
   test_plugins.py     finding plugin zips (Calibre2, Portable, Downloads, settings folder)
   test_real_calibre.py  the whole pipeline on a real Calibre (skipped if it isn't installed)
   test_release_tracker.py  the tracker issue's layout
