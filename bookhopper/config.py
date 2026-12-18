@@ -73,6 +73,9 @@ class Settings:
         default_factory=lambda: ["comic", "comics", "manga", "graphic novel", "manhwa"])
     comic_image_ratio: float = 0.85
     workers: int = 2
+    # Books that still show only their Amazon ID are looked up by ASIN with Calibre's
+    # fetch-ebook-metadata (its Amazon.com metadata source)
+    lookup_titles: bool = True
 
     def all_libraries(self) -> list[str]:
         libs = [self.library] + [x for x in self.libraries if x != self.library]
