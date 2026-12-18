@@ -3,28 +3,17 @@ from __future__ import annotations
 
 import json
 import os
-import sys
 from dataclasses import asdict, dataclass, field, fields
 from pathlib import Path
 
 
 def default_kindle_dir() -> str:
-    home = Path.home()
-    if sys.platform == "win32":
-        # Kindle from the Microsoft Store keeps books inside its app package.
-        from .dedrm import msix_content_dirs
-        for d in msix_content_dirs():
-            if d.is_dir():
-                return str(d)
-        onedrive = home / "OneDrive" / "Documents" / "My Kindle Content"
-        if onedrive.is_dir():
-            return str(onedrive)
-    if sys.platform == "darwin":
-        mac = (home / "Library/Containers/com.amazon.Kindle/Data/Library/"
-               "Application Support/Kindle/My Kindle Content")
-        if mac.exists():
-            return str(mac)
-    return str(home / "Documents" / "My Kindle Content")
+    """The first Kindle book folder found on this computer (see kindle.py), else the usual one."""
+    from .kindle import folders
+    found = folders()
+    if found:
+        return str(found[0].path)
+    return str(Path.home() / "Documents" / "My Kindle Content")
 
 
 def default_library() -> str:

@@ -28,6 +28,12 @@ python -m bookhopper
 ```
 
 If Calibre isn't on your PATH or in its usual install folder, set the Calibre folder in Settings.
+
+**Change folder…** in the left panel lists the Kindle book folders on this computer, with the one
+in use checked: Kindle from the Microsoft Store, Kindle for PC (`Documents\My Kindle Content`, or
+under OneDrive) and Kindle for Mac. Pick one to scan it, or **Choose another folder…** to browse.
+The source panel shows which Kindle app the folder belongs to. On first run Bookhopper starts with
+the first one it finds, in that order.
 **Close Calibre before running** (or pick a library it doesn't have open), because `calibredb`
 refuses to write to a library the Calibre app is using. The app tells you when that happens.
 
@@ -141,7 +147,8 @@ scanning* makes Scan just read `archived_kfx`. The archiver only runs on Windows
 
 Kindle from the Microsoft Store keeps its books inside its app package, in
 `%LOCALAPPDATA%\Packages\AMZNKindle.AmazonKindleReadingApp_*\LocalState\Classic\Content`;
-Bookhopper uses that as the Kindle folder when it exists.
+Bookhopper uses that as the Kindle folder when it exists, and lists it under **Change folder…**
+as *Kindle (Microsoft Store)*.
 
 ## How it works
 
@@ -225,6 +232,7 @@ bookhopper/
   calibre.py          finding the tools, parsing their output, file-name templates
   plugins.py          finding plugin zips, reading `calibre-customize -l`
   dedrm.py            DeDRM tools folders: archiver, oldbooks.k4i, Calibre's DeDRM settings
+  kindle.py           the Kindle book folders on this computer (Store app, PC, OneDrive, Mac)
   detect.py           scanning folders, sniffing format and DRM, comic or book
   kfxmeta.py          title and author from KFX files and Kindle's library list
   lookup.py           looks titles up on Amazon by ASIN with fetch-ebook-metadata
@@ -246,6 +254,7 @@ tests/
   test_dedrm.py       DeDRM tools folders, the archiver command, DeDRM's extra key file
   test_kfxmeta.py     KFX titles: Ion metadata, containers, .kfx-zip, Kindle's library list
   test_lookup.py      looking titles up by ASIN, the OPF it prints, the setting and menu
+  test_kindle.py      finding Kindle folders, their order and labels
   test_plugins.py     finding plugin zips (Calibre2, Portable, Downloads, settings folder)
   test_real_calibre.py  the whole pipeline on a real Calibre (skipped if it isn't installed)
   test_release_tracker.py  the tracker issue's layout
