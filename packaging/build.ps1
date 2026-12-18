@@ -34,10 +34,13 @@ if (-not ((wix extension list -g) -match "WixToolset.UI.wixext $WixVersion")) {
 $msi = "dist\Bookhopper-$Version.msi"
 # A full path: WiX looks for relative ones next to the .wxs file
 $app = (Resolve-Path dist\Bookhopper).Path
+$ErrorActionPreference = "Continue"     # Windows PowerShell would stop at WiX's first warning
 $out = wix build packaging\bookhopper.wxs -arch x64 -ext WixToolset.UI.wixext `
-    -d "Version=$Version" -bindpath "app=$app" -o $msi 2>&1
+    -d "Version=$Version" -bindpath "app=$app" -o $msi 2>&1 | ForEach-Object { "$_" }
+$code = $LASTEXITCODE
+$ErrorActionPreference = "Stop"
 $out | Write-Output
-if ($LASTEXITCODE) { throw "wix build failed" }
+if ($code) { throw "wix build failed" }
 # Not finding the program folder is only a warning to WiX, but it makes an empty installer
 if ($out -match "WIX8601") { throw "WiX couldn't find the files in $app" }
 Write-Output "Built $msi"
