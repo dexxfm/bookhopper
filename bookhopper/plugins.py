@@ -100,12 +100,18 @@ def search_dirs(calibre_bin: str = "") -> list[Path]:
 
 def identify(path: Path) -> tuple[str, str]:
     """(plugin name, version) read from a plugin zip or folder's __init__.py; "" if unknown."""
+    # DeDRM keeps its name and version in __version.py and imports them into __init__.py.
     try:
         if path.is_dir():
             text = (path / "__init__.py").read_text(encoding="utf-8", errors="replace")
+            ver_file = path / "__version.py"
+            if ver_file.is_file():
+                text += "\n" + ver_file.read_text(encoding="utf-8", errors="replace")
         else:
             with zipfile.ZipFile(path) as z:
                 text = z.read("__init__.py").decode("utf-8", "replace")
+                if "__version.py" in z.namelist():
+                    text += "\n" + z.read("__version.py").decode("utf-8", "replace")
     except (OSError, KeyError, zipfile.BadZipFile):
         return "", ""
     name = ""
@@ -150,6 +156,17 @@ class Status:
     path: Path | None = None          # where the plugin's zip/folder is (may be None)
     installed: Installed | None = None
     checked: bool = False             # calibre-customize has answered
+    from_folder: bool = False         # path is the DeDRM tools folder's zip (Settings → DRM removal)
+
+    @property
+    def found_version(self) -> str:
+        return identify(self.path)[1] if self.path is not None and self.path.exists() else ""
+
+    @property
+    def differs(self) -> bool:
+        """Calibre has a different version from the one at `path`."""
+        found = self.found_version
+        return bool(self.installed and found and version_tuple(found) != version_tuple(self.installed.version))
 
     @property
     def ok(self) -> bool | None:
@@ -163,6 +180,9 @@ class Status:
             return "checking\u2026"
         if self.installed and self.installed.disabled:
             return f"installed {self.installed.version}, but disabled in Calibre"
+        if self.installed and self.differs:
+            where = "the DeDRM tools folder has" if self.from_folder else "this zip is"
+            return f"installed {self.installed.version}; {where} {self.found_version}"
         if self.installed:
             return f"installed {self.installed.version}"
         if self.path is not None and self.path.exists():
@@ -177,6 +197,14 @@ def statuses(settings, customize_out: str | None) -> dict[str, Status]:
     for key, (default_name, _files) in KNOWN.items():
         name = settings.cbz_plugin_name if key == "cbz" else default_name
         override = (settings.plugin_paths or {}).get(key, "")
-        path = Path(os.path.expanduser(override)) if override else find(key, settings.calibre_bin, name)
-        out[key] = Status(key, name, path, installed.get(name.lower()), customize_out is not None)
+        folder_zip = None
+        if key == "DeDRM" and getattr(settings, "dedrm_method", "") == "folder" and settings.dedrm_folder:
+            z = Path(os.path.expanduser(settings.dedrm_folder)) / "DeDRM_plugin.zip"
+            folder_zip = z if z.is_file() else None
+        if folder_zip is not None:
+            path = folder_zip
+        else:
+            path = Path(os.path.expanduser(override)) if override else find(key, settings.calibre_bin, name)
+        out[key] = Status(key, name, path, installed.get(name.lower()), customize_out is not None,
+                          from_folder=folder_zip is not None)
     return out

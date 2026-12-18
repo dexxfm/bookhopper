@@ -6,11 +6,11 @@ import shlex
 from pathlib import Path
 
 from PySide6.QtCore import Qt
-from PySide6.QtWidgets import (QCheckBox, QDialog, QDialogButtonBox, QDoubleSpinBox, QFileDialog,
+from PySide6.QtWidgets import (QCheckBox, QComboBox, QDialog, QDialogButtonBox, QDoubleSpinBox, QFileDialog,
                                QFormLayout, QGroupBox, QHBoxLayout, QLabel, QLineEdit,
                                QPushButton, QScrollArea, QSpinBox, QVBoxLayout, QWidget)
 
-from . import calibre, plugins, theme
+from . import calibre, dedrm, plugins, theme
 from .cbz_widget import CbzOptions
 from .config import CBZ_OPTION_DEFAULTS, CBZ_OPTIONS_SINCE, Settings, cbz_args
 
@@ -95,16 +95,7 @@ class SettingsDialog(QDialog):
             f.addRow("", line)
         col.addWidget(g)
 
-        # DRM keys
-        g = QGroupBox("DRM keys")
-        v = QVBoxLayout(g)
-        note = QLabel("Keys live in the DeDRM plugin, which runs inside Calibre on import. "
-                      "To add a Kindle key (.k4i) or an e-ink device serial, open Calibre → "
-                      "Preferences → Plugins → DeDRM → Customize plugin.")
-        note.setWordWrap(True)
-        note.setObjectName("muted")
-        v.addWidget(note)
-        col.addWidget(g)
+        col.addWidget(self._build_dedrm_group())
 
         # Output rules
         g = QGroupBox("Output rules")
@@ -168,6 +159,152 @@ class SettingsDialog(QDialog):
         self._preview()
 
     # -- CBZ output ------------------------------------------------------------------
+    # -- DRM removal ------------------------------------------------------------------
+    def _build_dedrm_group(self) -> QGroupBox:
+        g = QGroupBox("DRM removal")
+        f = QFormLayout(g)
+        self.dedrm_method = QComboBox()
+        self.dedrm_method.addItem("Calibre's DeDRM plugin", "calibre")
+        self.dedrm_method.addItem("A DeDRM tools folder", "folder")
+        self.dedrm_method.setCurrentIndex(max(0, self.dedrm_method.findData(self.s.dedrm_method)))
+        self.dedrm_method.currentIndexChanged.connect(self._dedrm_method_changed)
+        f.addRow("Use", self.dedrm_method)
+
+        self.dedrm_calibre_note = QLabel(
+            "DeDRM runs inside Calibre when a book is imported, with the keys set in Calibre → "
+            "Preferences → Plugins → DeDRM → Customize plugin.")
+        self.dedrm_calibre_note.setWordWrap(True)
+        self.dedrm_calibre_note.setObjectName("muted")
+        f.addRow(self.dedrm_calibre_note)
+
+        # A DeDRM tools folder: its plugin, archiver and key file
+        self.dedrm_box = QWidget()
+        bf = QFormLayout(self.dedrm_box)
+        bf.setContentsMargins(0, 0, 0, 0)
+        intro = QLabel("An unzipped DeDRM release, such as Downloads\\DeDRM_toolsv2. Bookhopper uses "
+                       "its DeDRM_plugin.zip (install it under Calibre plugins above to replace Calibre's copy), runs its "
+                       "archiver to collect your Kindle books into archived_kfx, and points "
+                       "Calibre's DeDRM at the oldbooks.k4i key file the archiver writes.")
+        intro.setWordWrap(True)
+        intro.setObjectName("muted")
+        bf.addRow(intro)
+        self.dedrm_folder = QLineEdit(self.s.dedrm_folder)
+        self.dedrm_folder.setObjectName("mono")
+        found = dedrm.tool_folders()
+        if not self.s.dedrm_folder and found:
+            self.dedrm_folder.setText(str(found[0]))
+        self.dedrm_folder.setPlaceholderText(r"e.g. C:\Users\you\Downloads\DeDRM_toolsv2")
+        self.dedrm_folder.editingFinished.connect(self._dedrm_folder_changed)
+        browse = QPushButton("Browse")
+        browse.clicked.connect(self._browse_dedrm)
+        bf.addRow("Tools folder", _row(self.dedrm_folder, browse))
+        self.dedrm_summary = QLabel()
+        self.dedrm_summary.setObjectName("muted")
+        self.dedrm_summary.setWordWrap(True)
+        bf.addRow("", self.dedrm_summary)
+
+        self.archiver = QComboBox()
+        bf.addRow("Archiver", self.archiver)
+        self.archiver_args = QLineEdit(self.s.archiver_args)
+        self.archiver_args.setObjectName("mono")
+        self.archiver_args.setPlaceholderText(dedrm.DEFAULT_ARGS)
+        bf.addRow("Arguments", self.archiver_args)
+        hint = QLabel("{content} your Kindle folder (the archiver's own default if it doesn't "
+                      "exist) · {output} the folder's archived_kfx · {keyfile} its oldbooks.k4i · "
+                      "{folder} the tools folder. Write default to keep an argument's default.")
+        hint.setWordWrap(True)
+        hint.setObjectName("muted")
+        bf.addRow("", hint)
+        self.run_archiver = QCheckBox("Run the archiver when scanning, then scan archived_kfx")
+        self.run_archiver.setChecked(self.s.run_archiver)
+        bf.addRow("", self.run_archiver)
+
+        self.keyfile_status = QLabel()
+        self.keyfile_status.setWordWrap(True)
+        self.keyfile_btn = QPushButton("Use it in Calibre's DeDRM")
+        self.keyfile_btn.setToolTip("Sets DeDRM's extra key file (Calibre → Preferences → Plugins → "
+                                    "DeDRM → Customize) to this oldbooks.k4i. Close Calibre first.")
+        self.keyfile_btn.clicked.connect(self._use_keyfile)
+        line = QWidget()
+        lay = QHBoxLayout(line)
+        lay.setContentsMargins(0, 0, 0, 0)
+        lay.addWidget(self.keyfile_status, 1)
+        lay.addWidget(self.keyfile_btn)
+        bf.addRow("Key file", line)
+        f.addRow(self.dedrm_box)
+        self._dedrm_folder_changed(recheck=False)
+        self._dedrm_method_changed()
+        return g
+
+    def current_dedrm(self) -> tuple[str, str]:
+        """(method, folder) as chosen in the dialog, for checking plugins before Save."""
+        return self.dedrm_method.currentData(), self.dedrm_folder.text().strip()
+
+    def _dedrm_method_changed(self, *_):
+        folder = self.dedrm_method.currentData() == "folder"
+        self.dedrm_box.setVisible(folder)
+        self.dedrm_calibre_note.setVisible(not folder)
+        if self._status:
+            self._do_recheck()
+
+    def _browse_dedrm(self):
+        start = self.dedrm_folder.text() or str(Path.home() / "Downloads")
+        d = QFileDialog.getExistingDirectory(self, "DeDRM tools folder", start)
+        if d:
+            self.dedrm_folder.setText(d)
+            self._dedrm_folder_changed()
+
+    def _dedrm_folder_changed(self, recheck: bool = True):
+        text = self.dedrm_folder.text().strip()
+        keep = self.archiver.currentData() or self.s.archiver_name
+        self.archiver.clear()
+        if not text:
+            self.folder_info = None
+            self.dedrm_summary.setText("Choose the folder you unzipped DeDRM into.")
+        elif not Path(text).expanduser().is_dir():
+            self.folder_info = None
+            self.dedrm_summary.setText(f'<span style="color:{theme.WARN}">That folder doesn\'t exist.</span>')
+        else:
+            info = self.folder_info = dedrm.inspect(text, keep)
+            self.dedrm_summary.setText(info.summary())
+            for exe in info.choices:
+                self.archiver.addItem(exe.name, exe.name)
+            if info.archiver is not None:
+                self.archiver.setCurrentIndex(max(0, self.archiver.findData(info.archiver.name)))
+        self.archiver.setEnabled(self.archiver.count() > 0)
+        self._show_keyfile()
+        if recheck and self._status:
+            self._do_recheck()
+
+    def _show_keyfile(self):
+        info = self.folder_info
+        if info is None:
+            self.keyfile_status.setText("")
+            self.keyfile_btn.setEnabled(False)
+            return
+        current = dedrm.extra_keyfile(self.bin.text().strip())
+        if dedrm.same_file(current, info.keyfile):
+            text = f'<span style="color:{theme.OK}">Calibre\'s DeDRM uses {info.keyfile.name}</span>'
+        elif current:
+            text = (f'<span style="color:{theme.WARN}">Calibre\'s DeDRM uses another key file: '
+                    f'{current}</span>')
+        else:
+            text = f'<span style="color:{theme.WARN}">Calibre\'s DeDRM has no extra key file set</span>'
+        self.keyfile_status.setText(text)
+        self.keyfile_btn.setEnabled(info.keyfile.is_file() and not dedrm.same_file(current, info.keyfile))
+
+    def _use_keyfile(self):
+        info = self.folder_info
+        if info is None:
+            return
+        try:
+            path = dedrm.set_extra_keyfile(info.keyfile, self.bin.text().strip())
+        except (OSError, ValueError) as e:
+            self.keyfile_status.setText(f'<span style="color:{theme.ERR}">Couldn\'t set it: {e}</span>')
+            return
+        self._show_keyfile()
+        self.keyfile_status.setToolTip(f"Saved in {path}. Restart Calibre if it was open.")
+
     def _build_cbz_group(self) -> QGroupBox:
         """Controls for the CBZ Output plugin's options (the same ones as its page in Calibre)."""
         g = QGroupBox("CBZ output")
@@ -235,6 +372,7 @@ class SettingsDialog(QDialog):
             lab.setStyleSheet(f"color: {theme.MUTED if path else theme.ERR}")
         self._status = plugin_status
         self._show_cbz_version(plugin_status.get("cbz"))
+        self._show_keyfile()
         have_customize = bool(tools.get("calibre-customize"))
         for key, (edit, lab, install) in self.plugin_rows.items():
             st = plugin_status.get(key)
@@ -322,4 +460,8 @@ class SettingsDialog(QDialog):
         s.output_dir = self.out_dir.text().strip() or s.output_dir
         s.save_copy = self.save_copy.isChecked()
         s.name_template = self.template.text().strip() or "{author}/{title}.{ext}"
+        s.dedrm_method, s.dedrm_folder = self.current_dedrm()
+        s.archiver_name = self.archiver.currentData() or ""
+        s.archiver_args = self.archiver_args.text().strip() or dedrm.DEFAULT_ARGS
+        s.run_archiver = self.run_archiver.isChecked()
         return s

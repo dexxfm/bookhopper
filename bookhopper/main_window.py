@@ -13,12 +13,12 @@ from PySide6.QtWidgets import (QAbstractItemView, QCheckBox, QComboBox, QFileDia
                                QToolBar,
                                QVBoxLayout, QWidget)
 
-from . import calibre, detect, plugins, theme
+from . import calibre, dedrm, detect, plugins, theme
 from .cbz_widget import CbzOptions
 from .config import CBZ_OPTIONS_SINCE, Settings, cbz_args, cbz_values, expand
 from .models import ATTENTION, DONE, FAILED, QUEUED, RUNNING, STAGES, Book
 from .queue_model import CHECK, STATUS, TITLE, CheckDelegate, CheckHeader, QueueModel, StatusDelegate
-from .runner import Manager
+from .runner import Manager, _quote
 from .settings_dialog import SettingsDialog
 
 CUSTOM = "cbz-custom"
@@ -95,6 +95,7 @@ class MainWindow(QMainWindow):
         self._install_proc: QProcess | None = None
         self._dialog: SettingsDialog | None = None
         self._check_proc: QProcess | None = None
+        self._archiver_proc: QProcess | None = None
 
         self.model = QueueModel()
         self.model.output_mode = self.settings.output_mode
@@ -132,10 +133,10 @@ class MainWindow(QMainWindow):
         tb.setToolButtonStyle(Qt.ToolButtonTextOnly)
         self.addToolBar(tb)
         a_add = QAction("+  Add files…", self, shortcut=QKeySequence.Open, triggered=self.add_files)
-        a_scan = QAction("Scan Kindle folder", self, shortcut="Ctrl+R", triggered=self.scan)
+        self.a_scan = a_scan = QAction("Scan Kindle folder", self, shortcut="Ctrl+R", triggered=self.scan)
         self.a_run = QAction("▶  Run pipeline", self, shortcut="Ctrl+Return", triggered=self.run_checked)
         self.a_run.setToolTip("Run the checked books")
-        self.a_stop = QAction("■  Stop", self, triggered=self.manager.stop, enabled=False)
+        self.a_stop = QAction("■  Stop", self, triggered=self.stop, enabled=False)
         for a in (a_add, a_scan, self.a_run, self.a_stop):
             tb.addAction(a)
         tb.widgetForAction(self.a_run).setObjectName("primary")
@@ -174,6 +175,7 @@ class MainWindow(QMainWindow):
 
         v.addWidget(section("Pipeline stages"))
         self.stage_boxes: dict[str, QCheckBox] = {}
+        self.stage_notes: dict[str, QLabel] = {}
         for key, title, sub in [
             ("remove_drm", "Remove DRM", "DeDRM plugin, or skip if already done by hand"),
             ("convert", "Convert", "ebook-convert + KFX Input, CBZ Output"),
@@ -187,6 +189,8 @@ class MainWindow(QMainWindow):
             v.addWidget(box)
             sl = muted(sub)
             sl.setContentsMargins(26, 0, 0, 4)
+            sl.setWordWrap(True)
+            self.stage_notes[key] = sl
             v.addWidget(sl)
         v.addSpacing(14)
 
@@ -377,6 +381,8 @@ class MainWindow(QMainWindow):
         if key == "output_mode":
             self.model.output_mode = value
             self.model.refresh_all()
+        if key == "remove_drm":
+            self._show_source()
         self.save_settings()
 
     def save_settings(self):
@@ -413,6 +419,7 @@ class MainWindow(QMainWindow):
         if dlg.exec():
             self.settings = dlg.result_settings()
             self.save_settings()
+            self._show_source()
             self.check_tools(self.settings.calibre_bin, self.settings.cbz_plugin_name)
             self._update_counts()
         self._dialog = None
@@ -423,6 +430,7 @@ class MainWindow(QMainWindow):
         probe.calibre_bin, probe.cbz_plugin_name = bin_dir, cbz_name or "CBZ Output"
         if dialog is not None:
             probe.plugin_paths = dialog.current_plugin_paths()
+            probe.dedrm_method, probe.dedrm_folder = dialog.current_dedrm()
         self.tools = calibre.find_tools(bin_dir)
         self._set_plugin_status(plugins.statuses(probe, None))
         exe = self.tools.get("calibre-customize")
@@ -506,6 +514,20 @@ class MainWindow(QMainWindow):
     # ---- adding books ---------------------------------------------------------
     def _show_source(self):
         self.src_label.setText(self.settings.kindle_dir.replace(str(Path.home()), "~"))
+        folder = self._dedrm_folder()
+        self.a_scan.setText("Archive && scan" if folder and self.settings.run_archiver
+                            else "Scan Kindle folder")
+        note = ("DeDRM on import, with the keys and archiver from "
+                f"{Path(self.settings.dedrm_folder).name}" if folder
+                else "DeDRM plugin, or skip if already done by hand")
+        self.stage_notes["remove_drm"].setText(note)
+
+    def _dedrm_folder(self) -> dedrm.Folder | None:
+        """The DeDRM tools folder, when Settings → DRM removal uses one and DRM removal is on."""
+        s = self.settings
+        if s.dedrm_method != "folder" or not s.dedrm_folder or not s.remove_drm:
+            return None
+        return dedrm.inspect(s.dedrm_folder, s.archiver_name)
 
     def pick_source(self):
         d = QFileDialog.getExistingDirectory(self, "Kindle content folder", self.settings.kindle_dir)
@@ -516,6 +538,13 @@ class MainWindow(QMainWindow):
             self.scan()
 
     def scan(self):
+        folder = self._dedrm_folder()
+        if folder is not None:
+            if self.settings.run_archiver:
+                self.run_archiver(folder)
+            else:
+                self._scan_archived(folder)
+            return
         src = expand(self.settings.kindle_dir)
         if not src.is_dir():
             self.src_count.setText("Folder not found")
@@ -526,6 +555,79 @@ class MainWindow(QMainWindow):
         fresh = sum(1 for f in found if str(f.path) not in self.done_keys)
         self.src_count.setText(f"{len(found)} books found, {fresh} not converted yet")
         self.log(f"scan  {src} → {len(found)} books, {new} added to the queue", "info")
+
+    # ---- DeDRM tools folder: archiver ------------------------------------------------
+    def run_archiver(self, folder: dedrm.Folder):
+        """Run the folder's archiver over the Kindle folder, then scan what it wrote."""
+        if self._archiver_proc is not None:
+            return
+        if folder.archiver is None:
+            self.log(f"No archiver .exe in {folder.path}: scanning {folder.output.name} as it is", "warn")
+            return self._scan_archived(folder)
+        if not dedrm.can_run_archiver():
+            self.log("The archiver only runs on Windows: scanning "
+                     f"{folder.output.name} as it is", "warn")
+            return self._scan_archived(folder)
+        content = expand(self.settings.kindle_dir)
+        args = dedrm.archiver_command(folder, self.settings.archiver_args,
+                                      str(content) if content.is_dir() else "")
+        self.log(f"$ {folder.archiver.name} {' '.join(_quote(a) for a in args)}", "cmd")
+        self.src_count.setText("Archiving your Kindle books\u2026")
+        proc = QProcess(self)
+        proc.setProcessChannelMode(QProcess.MergedChannels)
+        proc.setWorkingDirectory(str(folder.path))   # where its own defaults point
+        self._archiver_proc = proc
+        self.a_scan.setEnabled(False)
+        self._update_counts()
+
+        def read():
+            text = bytes(proc.readAllStandardOutput()).decode("utf-8", "replace")
+            for line in text.splitlines():
+                if line.strip():
+                    self.log("    " + line.rstrip(), "out")
+
+        def done(code, status):
+            read()
+            self._archiver_proc = None
+            self.a_scan.setEnabled(True)
+            proc.deleteLater()
+            if status == QProcess.CrashExit:
+                self.log("Archiver stopped", "warn")
+            elif code != 0:
+                self.log(f"Archiver exited with code {code}; scanning what it wrote", "warn")
+            self._scan_archived(dedrm.inspect(folder.path, folder.archiver.name))
+
+        def failed(err):
+            if err == QProcess.FailedToStart:
+                self.log(f"Could not start {folder.archiver}", "error")
+                self._archiver_proc = None
+                self.a_scan.setEnabled(True)
+                self._update_counts()
+
+        proc.readyReadStandardOutput.connect(read)
+        proc.finished.connect(done)
+        proc.errorOccurred.connect(failed)
+        proc.start(str(folder.archiver), args)
+
+    def _scan_archived(self, folder: dedrm.Folder):
+        if not folder.output.is_dir():
+            self.src_count.setText(f"No {folder.output.name} folder yet")
+            self.log(f"Nothing archived yet: {folder.output} doesn't exist", "warn")
+            self._update_counts()
+            return
+        found = detect.scan(folder.output)
+        self._add_found(found)
+        fresh = sum(1 for f in found if str(f.path) not in self.done_keys)
+        self.src_count.setText(f"{len(found)} archived books, {fresh} not converted yet")
+        self.log(f"scan  {folder.output} → {len(found)} books", "info")
+        if folder.keys and not dedrm.same_file(dedrm.extra_keyfile(self.settings.calibre_bin), folder.keyfile):
+            self.log(f"Calibre's DeDRM isn't using {folder.keyfile.name}, so archived books may "
+                     "keep their DRM. Settings → DRM removal → Use it in Calibre's DeDRM.", "warn")
+
+    def stop(self):
+        if self._archiver_proc is not None:
+            self._archiver_proc.kill()
+        self.manager.stop()
 
     def add_files(self):
         files, _ = QFileDialog.getOpenFileNames(
@@ -595,6 +697,15 @@ class MainWindow(QMainWindow):
                 self.log(f"{st.name} plugin {st.summary()}{hint}: {effect}", "warn")
         if s.remove_drm:
             warn("DeDRM", "books with DRM will stop at Convert")
+            st = self.plugin_status.get("DeDRM")
+            if st is not None and st.from_folder and st.differs:
+                self.log(f"Calibre has DeDRM {st.installed.version}, not the {st.found_version} in "
+                         "your DeDRM tools folder. Install it from Settings → Calibre plugins.", "warn")
+            folder = self._dedrm_folder()
+            if (folder is not None and folder.keys and any(b.source_fmt == "KFX-ZIP" for b in books)
+                    and not dedrm.same_file(dedrm.extra_keyfile(s.calibre_bin), folder.keyfile)):
+                self.log(f"Calibre's DeDRM isn't using {folder.keyfile.name}: archived books will keep "
+                         "their DRM. Settings → DRM removal → Use it in Calibre's DeDRM.", "warn")
         if any(b.source_fmt.startswith("KFX") for b in books):
             warn("KFX Input", "KFX books can't be converted")
         if s.output_mode != "epub":
@@ -622,7 +733,7 @@ class MainWindow(QMainWindow):
         runnable = len(self.to_run())
         self.a_run.setText(f"▶  Run pipeline ({runnable})" if runnable else "▶  Run pipeline")
         self.a_run.setEnabled(runnable > 0)
-        self.a_stop.setEnabled(self.manager.running)
+        self.a_stop.setEnabled(self.manager.running or self._archiver_proc is not None)
         parts = [f"{c.get(k, 0)} {label}" for k, label in
                  [(DONE, "done"), (RUNNING, "running"), (QUEUED, "queued"),
                   (ATTENTION, "need attention"), (FAILED, "failed")] if c.get(k)]
@@ -779,6 +890,9 @@ class MainWindow(QMainWindow):
 
     def closeEvent(self, e):
         self._stop_check()
+        if self._archiver_proc is not None:
+            self._archiver_proc.kill()
+            self._archiver_proc.waitForFinished(3000)
         if self._install_proc is not None:
             self._install_proc.waitForFinished(10000)
         self.manager.stop()

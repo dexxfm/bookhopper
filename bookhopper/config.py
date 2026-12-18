@@ -10,6 +10,15 @@ from pathlib import Path
 
 def default_kindle_dir() -> str:
     home = Path.home()
+    if sys.platform == "win32":
+        # Kindle from the Microsoft Store keeps books inside its app package.
+        from .dedrm import msix_content_dirs
+        for d in msix_content_dirs():
+            if d.is_dir():
+                return str(d)
+        onedrive = home / "OneDrive" / "Documents" / "My Kindle Content"
+        if onedrive.is_dir():
+            return str(onedrive)
     if sys.platform == "darwin":
         mac = (home / "Library/Containers/com.amazon.Kindle/Data/Library/"
                "Application Support/Kindle/My Kindle Content")
@@ -34,6 +43,13 @@ class Settings:
 
     # Pipeline stages
     remove_drm: bool = True        # import through calibredb so the DeDRM plugin runs
+    # How DRM comes off: "calibre" = the DeDRM plugin Calibre has installed; "folder" = a DeDRM
+    # tools folder (its DeDRM_plugin.zip, archiver .exe and oldbooks.k4i), see dedrm.py
+    dedrm_method: str = "calibre"
+    dedrm_folder: str = ""
+    archiver_name: str = ""         # which archiver .exe in the folder ("" = pick automatically)
+    archiver_args: str = "{content} {output} {keyfile}"
+    run_archiver: bool = True       # Scan runs the archiver first, then scans what it wrote
     convert: bool = True
     add_to_library: bool = True
     keep_originals: bool = False   # keep the decrypted KFX/AZW in the library record

@@ -12,8 +12,8 @@ the result to your Calibre library.
 - [Calibre](https://calibre-ebook.com) with its command-line tools (`calibredb`, `ebook-convert`,
   `ebook-meta`, `calibre-customize`)
 - Calibre plugins:
-  - **DeDRM** (noDRM fork), only needed if you want the app to remove DRM. Its keys are set up in
-    Calibre: Preferences → Plugins → DeDRM → Customize plugin.
+  - **DeDRM** (noDRM or a newer fork), only needed if you want the app to remove DRM. Use the copy
+    Calibre has, or point Bookhopper at a DeDRM tools folder (see [Removing DRM](#removing-drm)).
   - **KFX Input**, to read KFX books
   - **CBZ Output**, included in this repo under `calibre-plugin/` (see below)
 
@@ -108,8 +108,40 @@ from the programs. Bookhopper looks, in order, in:
 4. `Downloads`, and `Downloads/*DeDRM*/` for an unzipped DeDRM release (`DeDRM_plugin.zip`)
 5. for CBZ Output, this repo's `calibre-plugin/cbz_output`
 
-A zip only counts if the plugin name inside it matches. If yours is somewhere else, browse to it;
+When Settings → DRM removal uses a DeDRM tools folder, that folder's `DeDRM_plugin.zip` comes
+first for DeDRM. A zip only counts if the plugin name inside it matches. If yours is somewhere else, browse to it;
 that path is saved.
+
+## Removing DRM
+
+Settings → DRM removal has two choices. Either way the DRM comes off inside Calibre, when
+`calibredb add` imports the book and the DeDRM plugin runs.
+
+**Calibre's DeDRM plugin** (the default). Bookhopper uses whatever DeDRM Calibre has installed,
+with the keys set in Calibre → Preferences → Plugins → DeDRM → Customize plugin.
+
+**A DeDRM tools folder.** For a different DeDRM version and its tools, such as an unzipped release
+in `Downloads\DeDRM_toolsv2` with:
+
+| File | What Bookhopper does with it |
+|---|---|
+| `DeDRM_plugin.zip` | Shown under Calibre plugins with its version next to Calibre's; **Install** replaces Calibre's copy |
+| `MSIXKFXArchiver*.exe` / `KFXArchiver*.exe` | **Archive & scan** runs it from the folder, with your Kindle folder, `archived_kfx` and `oldbooks.k4i` as its arguments, then queues the `.kfx-zip` files it wrote. The Store (MSIX) archiver is picked when Kindle from the Microsoft Store is installed |
+| `oldbooks.k4i` | The book keys the archiver found. **Use it in Calibre's DeDRM** sets it as DeDRM's *extra key file* |
+
+`oldbooks.k4i` isn't a classic Kindle key file (`kindlekey.k4i`): it lists one key per book
+(`<book>$secret_key:<hex>`), and DeDRM reads it through its extra key file setting
+(`kindleextrakeyfile` in Calibre's `plugins/dedrm.json`), not its list of Kindle keys. Importing it
+as a Kindle key does nothing, which is a common reason DeDRM in Calibre "doesn't work with the
+k4i". Close Calibre before setting it, since Calibre may write its old settings back when it exits.
+
+The archiver's command line can be changed in Settings (`{content}`, `{output}`, `{keyfile}`,
+`{folder}`, or `default` to keep one of its own defaults), and turning off *Run the archiver when
+scanning* makes Scan just read `archived_kfx`. The archiver only runs on Windows.
+
+Kindle from the Microsoft Store keeps its books inside its app package, in
+`%LOCALAPPDATA%\Packages\AMZNKindle.AmazonKindleReadingApp_*\LocalState\Classic\Content`;
+Bookhopper uses that as the Kindle folder when it exists.
 
 ## How it works
 
@@ -169,6 +201,7 @@ bookhopper/
   config.py           settings dataclass (saved with QSettings)
   calibre.py          finding the tools, parsing their output, file-name templates
   plugins.py          finding plugin zips, reading `calibre-customize -l`
+  dedrm.py            DeDRM tools folders: archiver, oldbooks.k4i, Calibre's DeDRM settings
   detect.py           scanning folders, sniffing format and DRM, comic or book
   pipeline.py         the steps for one book, as a generator (no Qt, unit-tested)
   runner.py           runs those steps with QProcess; per-library lock; worker pool
@@ -185,6 +218,7 @@ calibre-plugin/
 tests/
   test_core.py        parsing, detection and every pipeline path with fake results
   test_plugin.py      the plugin's name, format and options page, and the zip build
+  test_dedrm.py       DeDRM tools folders, the archiver command, DeDRM's extra key file
   test_plugins.py     finding plugin zips (Calibre2, Portable, Downloads, settings folder)
   test_real_calibre.py  the whole pipeline on a real Calibre (skipped if it isn't installed)
   test_release_tracker.py  the tracker issue's layout
