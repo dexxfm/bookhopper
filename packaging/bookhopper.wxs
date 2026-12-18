@@ -21,9 +21,10 @@
                   DowngradeErrorMessage="A newer version of Bookhopper is already installed." />
     <MediaTemplate EmbedCab="yes" CompressionLevel="high" />
 
-    <!-- Programs and Features (Apps → Installed apps): icon and links -->
-    <Icon Id="BookhopperIcon" SourceFile="!(bindpath.app)\_internal\bookhopper\assets\bookhopper.ico" />
-    <Property Id="ARPPRODUCTICON" Value="BookhopperIcon" />
+    <!-- Icon for the shortcut and Installed apps, taken from Bookhopper.exe (which holds the
+         logo). Its Id ends in .exe because an advertised shortcut's icon must match its target. -->
+    <Icon Id="Bookhopper.exe" SourceFile="!(bindpath.app)\Bookhopper.exe" />
+    <Property Id="ARPPRODUCTICON" Value="Bookhopper.exe" />
     <Property Id="ARPURLINFOABOUT" Value="https://github.com/dexxfm/bookhopper" />
     <Property Id="ARPHELPLINK" Value="https://github.com/dexxfm/bookhopper/issues" />
 
@@ -58,7 +59,7 @@
                   Name="Bookhopper"
                   Description="Import Kindle books into Calibre and convert them"
                   WorkingDirectory="INSTALLFOLDER"
-                  Icon="BookhopperIcon"
+                  Icon="Bookhopper.exe"
                   Advertise="yes">
           <ShortcutProperty Key="System.AppUserModel.ID" Value="Bookhopper.Bookhopper" />
         </Shortcut>
