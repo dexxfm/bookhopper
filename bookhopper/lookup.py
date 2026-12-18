@@ -1,9 +1,10 @@
 """Looks titles up on Amazon by ASIN, many books per Calibre process (see calibre_lookup.py)."""
 from __future__ import annotations
 
-from PySide6.QtCore import QObject, QProcess, QProcessEnvironment, QTimer, Signal
+from PySide6.QtCore import QObject, QProcess, QTimer, Signal
 
 from . import calibre
+from .frozen import process_env
 from .models import Book
 
 # Seconds to wait for a book's result. The first one also waits for Calibre to start its
@@ -72,7 +73,7 @@ class TitleLookup(QObject):
             self.batch.setdefault(b.asin, []).append(b)
         self._buf, self._why = b"", ""
         proc = self._proc = QProcess(self)
-        env = QProcessEnvironment.systemEnvironment()
+        env = process_env()
         env.insert("BOOKHOPPER_LOOKUP_TIMEOUT", str(calibre.LOOKUP_TIMEOUT))
         env.insert("PYTHONIOENCODING", "utf-8")
         proc.setProcessEnvironment(env)

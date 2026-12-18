@@ -1,3 +1,4 @@
+import json
 import struct
 import zipfile
 from pathlib import Path
@@ -165,7 +166,7 @@ def _setup(tmp_path, **kw):
     b = Book(path=src, title="B00NEMO001", source_fmt="KFX", drm="present")
     book_ref[0] = b
     listing = Result(0, '[{"title": "Little Nemo", "authors": "Winsor McCay", "tags": [], '
-                        f'"series": "", "series_index": 1, "formats": ["{stored}"]}}]')
+                        f'"series": "", "series_index": 1, "formats": [{json.dumps(str(stored))}]}}]')
     return b, s, listing
 
 

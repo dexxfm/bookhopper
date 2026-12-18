@@ -17,6 +17,7 @@ from PySide6.QtWidgets import (QAbstractItemView, QCheckBox, QComboBox, QFileDia
 from . import __version__, calibre, dedrm, detect, kfxmeta, kindle, plugins, theme
 from .cbz_widget import CbzOptions
 from .config import CBZ_OPTIONS_SINCE, Settings, cbz_args, cbz_values, expand
+from .frozen import process_env
 from .icon import app_icon
 from .lookup import TitleLookup
 from .models import ATTENTION, DONE, FAILED, QUEUED, RUNNING, STAGES, Book
@@ -482,6 +483,7 @@ class MainWindow(QMainWindow):
             return
         self._stop_check()
         proc = QProcess(self)
+        proc.setProcessEnvironment(process_env())
         proc.setProcessChannelMode(QProcess.MergedChannels)
         self._check_proc = proc
 
@@ -509,6 +511,7 @@ class MainWindow(QMainWindow):
         args = plugins.install_args(path)
         self.log(f"$ calibre-customize {' '.join(args)}", "cmd")
         proc = QProcess(self)
+        proc.setProcessEnvironment(process_env())
         proc.setProcessChannelMode(QProcess.MergedChannels)
         self._install_proc = proc
 
@@ -645,6 +648,7 @@ class MainWindow(QMainWindow):
         self.log(f"$ {folder.archiver.name} {' '.join(_quote(a) for a in args)}", "cmd")
         self.src_count.setText("Archiving your Kindle books\u2026")
         proc = QProcess(self)
+        proc.setProcessEnvironment(process_env())
         proc.setProcessChannelMode(QProcess.MergedChannels)
         proc.setWorkingDirectory(str(folder.path))   # where its own defaults point
         self._archiver_proc = proc
