@@ -39,3 +39,27 @@ def test_tracker_groups_by_milestone_and_links_prs():
     assert "### Not scheduled\n\n- [ ] #3 Logo" in text
     assert "<summary>0.1 — First</summary>" in text and "- [x] #4 Old thing" in text
     assert "#5" not in text and "#6 A PR" not in text      # the tracker and PRs aren't listed
+
+
+def run_main(monkeypatch, issues, argv=()):
+    calls = []
+    monkeypatch.setattr(rt, "paged", lambda path: issues if "/issues" in path else [])
+    monkeypatch.setattr(rt, "gh", lambda path, *a, data=None: calls.append((path, a, data)) or {"number": 99})
+    assert rt.main(["--repo", "o/r", *argv]) == 0
+    return calls
+
+
+def test_closed_tracker_stays_closed(monkeypatch, capsys):
+    calls = run_main(monkeypatch, [issue(7, "Release tracker", state="closed", labels=["tracker"])])
+    assert calls == []
+    assert "no open tracker issue" in capsys.readouterr().out
+
+
+def test_create_flag_starts_a_tracker(monkeypatch):
+    calls = run_main(monkeypatch, [], ["--create"])
+    assert [c[0] for c in calls] == ["repos/o/r/issues"]
+
+
+def test_open_tracker_is_updated(monkeypatch):
+    calls = run_main(monkeypatch, [issue(7, "Release tracker", labels=["tracker"])])
+    assert [(c[0], c[1]) for c in calls] == [("repos/o/r/issues/7", ("-X", "PATCH"))]

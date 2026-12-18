@@ -2,9 +2,12 @@
 
     python scripts/release_tracker.py            # update the tracker issue
     python scripts/release_tracker.py --print    # only print what it would write
+    python scripts/release_tracker.py --create   # start a new tracker issue
 
 Runs `gh api`, so it works wherever the GitHub CLI is signed in, and in GitHub Actions with
-GH_TOKEN set. The tracker is the open issue labelled `tracker`; it is created if missing.
+GH_TOKEN set. The tracker is the open issue labelled `tracker`. When none is open (it was closed
+because the work it tracked is done) nothing is written, so a closed tracker stays closed;
+reopen it, or run with --create, to track again.
 """
 from __future__ import annotations
 
@@ -124,6 +127,7 @@ def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--repo", default=os.environ.get("GITHUB_REPOSITORY", "dexxfm/bookhopper"))
     ap.add_argument("--print", action="store_true", help="print the tracker instead of saving it")
+    ap.add_argument("--create", action="store_true", help="create a tracker issue if none is open")
     args = ap.parse_args(argv)
     r = f"repos/{args.repo}"
 
@@ -137,7 +141,9 @@ def main(argv: list[str] | None = None) -> int:
 
     tracker = next((i for i in issues if "pull_request" not in i and i["state"] == "open"
                     and any(lb["name"] == LABEL for lb in i["labels"])), None)
-    if tracker is None:
+    if tracker is None and not args.create:
+        print("no open tracker issue: nothing to update (reopen it, or run with --create)")
+    elif tracker is None:
         made = gh(f"{r}/issues", data={"title": TITLE, "body": body, "labels": [LABEL]})
         print(f"created tracker #{made['number']}")
     elif (tracker.get("body") or "").replace("\r\n", "\n") != body:
