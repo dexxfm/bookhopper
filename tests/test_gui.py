@@ -128,6 +128,7 @@ def test_install_plugin_from_settings(app, tmp_path, monkeypatch):
     with zf.ZipFile(dl / "DeDRM_plugin.zip", "w") as z:
         z.writestr("__init__.py", 'PLUGIN_NAME = "DeDRM"\n__version__ = "10.0.9"\n')
     monkeypatch.setenv("HOME", str(home))
+    monkeypatch.setenv("USERPROFILE", str(home))
     monkeypatch.setenv("CALIBRE_CONFIG_DIRECTORY", str(tmp_path / "cfg"))  # fake starts with nothing installed
 
     w = make_window(tmp_path)

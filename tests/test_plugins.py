@@ -20,7 +20,9 @@ def home(tmp_path, monkeypatch):
     h = tmp_path / "home"
     h.mkdir()
     monkeypatch.setenv("HOME", str(h))
+    monkeypatch.setenv("USERPROFILE", str(h))                 # Path.home() on Windows
     monkeypatch.setenv("XDG_CONFIG_HOME", str(h / ".config"))
+    monkeypatch.setenv("APPDATA", str(h / ".config"))        # Calibre's settings on Windows
     monkeypatch.delenv("CALIBRE_CONFIG_DIRECTORY", raising=False)
     monkeypatch.setattr(plugins.calibre, "install_dirs", lambda: [])
     monkeypatch.setattr(plugins, "REPO_CBZ", tmp_path / "no-repo")
