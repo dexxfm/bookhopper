@@ -1,38 +1,55 @@
-"""Looks titles up on Amazon by ASIN, one book at a time, with Calibre's fetch-ebook-metadata."""
+"""Looks titles up on Amazon by ASIN, many books per Calibre process (see calibre_lookup.py)."""
 from __future__ import annotations
 
-from PySide6.QtCore import QObject, QProcess, QTimer, Signal
+from PySide6.QtCore import QObject, QProcess, QProcessEnvironment, QTimer, Signal
 
 from . import calibre
 from .models import Book
+
+# Seconds to wait for a book's result. The first one also waits for Calibre to start its
+# browser, which the first time ever includes downloading it.
+FIRST_WAIT = 300
+NEXT_WAIT = calibre.LOOKUP_TIMEOUT + 60
 
 
 class TitleLookup(QObject):
     found = Signal(object, str, list)    # book, title, authors
     missed = Signal(object, str)         # book, why
+    changed = Signal()                   # how many are left changed
     idle = Signal()
 
     def __init__(self, parent=None):
         super().__init__(parent)
         self.queue: list[Book] = []
-        self.current: Book | None = None
+        self.batch: dict[str, list[Book]] = {}    # ASIN → books, for the running process
         self.exe = ""
         self._proc: QProcess | None = None
+        self._buf = b""
+        self._why = ""
         self._timer = QTimer(self)
         self._timer.setSingleShot(True)
         self._timer.timeout.connect(self._timed_out)
-        self._why = ""
 
     @property
     def busy(self) -> bool:
-        return self.current is not None or bool(self.queue)
+        return self._proc is not None or bool(self.queue)
+
+    @property
+    def pending(self) -> int:
+        return sum(len(v) for v in self.batch.values()) + len(self.queue)
 
     def add(self, books: list[Book], exe: str) -> int:
-        """Queue books with an ASIN that aren't queued already. Returns how many were added."""
+        """Queue books with an ASIN that aren't waiting already. Returns how many were added."""
         self.exe = exe
-        new = [b for b in books if b.asin and b is not self.current
-               and all(b is not q for q in self.queue)]
+        waiting = {id(b) for b in self.queue} | {id(b) for v in self.batch.values() for b in v}
+        new = []
+        for b in books:
+            if b.asin and id(b) not in waiting:
+                waiting.add(id(b))
+                new.append(b)
         self.queue.extend(new)
+        if new:
+            self.changed.emit()
         if self._proc is None:
             self._next()
         return len(new)
@@ -42,52 +59,76 @@ class TitleLookup(QObject):
         if self._proc is not None:
             self._why = "stopped"
             self._proc.kill()
-            self._proc.waitForFinished(2000)
+            self._proc.waitForFinished(3000)
 
+    # -- one Calibre process per batch ------------------------------------------------------
     def _next(self):
-        self.current = self.queue.pop(0) if self.queue else None
-        if self.current is None:
+        if not self.queue:
             self.idle.emit()
             return
-        self._why = ""
+        self.batch = {}
+        while self.queue and len(self.batch) < calibre.LOOKUP_BATCH:
+            b = self.queue.pop(0)
+            self.batch.setdefault(b.asin, []).append(b)
+        self._buf, self._why = b"", ""
         proc = self._proc = QProcess(self)
+        env = QProcessEnvironment.systemEnvironment()
+        env.insert("BOOKHOPPER_LOOKUP_TIMEOUT", str(calibre.LOOKUP_TIMEOUT))
+        env.insert("PYTHONIOENCODING", "utf-8")
+        proc.setProcessEnvironment(env)
+        proc.readyReadStandardOutput.connect(self._read)
         proc.finished.connect(self._finished)
         proc.errorOccurred.connect(self._error)
-        proc.start(self.exe, calibre.lookup_args(self.current.asin))
-        self._timer.start((calibre.LOOKUP_TIMEOUT + 15) * 1000)
+        proc.start(self.exe, calibre.lookup_args(list(self.batch)))
+        self._timer.start(FIRST_WAIT * 1000)
+
+    def _read(self):
+        if self._proc is None:
+            return
+        self._buf += bytes(self._proc.readAllStandardOutput())
+        *lines, self._buf = self._buf.split(b"\n")
+        for raw in lines:
+            res = calibre.parse_lookup_line(raw.decode("utf-8", "replace"))
+            if res is None or res["asin"] not in self.batch:
+                continue
+            self._timer.start(NEXT_WAIT * 1000)
+            for book in self.batch.pop(res["asin"]):
+                if "title" in res:
+                    self.found.emit(book, res["title"], res["authors"])
+                else:
+                    self.missed.emit(book, res["error"])
+            self.changed.emit()
 
     def _timed_out(self):
         if self._proc is not None:
-            self._why = "timed out"
+            self._why = "Calibre took too long, try again later"
             self._proc.kill()
 
     def _error(self, err):
         if err == QProcess.FailedToStart and self._proc is not None:
-            self._done(None, f"couldn't start {self.exe}")
+            self._why = f"couldn't start {self.exe}"
+            self._end()
 
     def _finished(self, code, _status):
         if self._proc is None:
             return
-        out = bytes(self._proc.readAllStandardOutput()).decode("utf-8", "replace")
-        err = bytes(self._proc.readAllStandardError()).decode("utf-8", "replace")
-        meta = calibre.parse_opf(out) if code == 0 else {}
-        why = self._why or _last_line(err) or ("no match" if code == 0 else f"exit code {code}")
-        self._done(meta, why)
+        self._read()
+        if not self._why:
+            err = bytes(self._proc.readAllStandardError()).decode("utf-8", "replace")
+            lines = [x.strip() for x in err.splitlines() if x.strip()]
+            self._why = lines[-1][:200] if lines else f"Calibre stopped (exit code {code})"
+        self._end()
 
-    def _done(self, meta: dict | None, why: str):
+    def _end(self):
+        """The process is gone: books it didn't answer for are missed, then the next batch."""
         self._timer.stop()
-        book, proc = self.current, self._proc
-        self._proc = None
+        proc, self._proc = self._proc, None
         if proc is not None:
             proc.deleteLater()
-        if book is not None:
-            if meta:
-                self.found.emit(book, meta["title"], meta.get("authors") or [])
-            elif why != "stopped":
-                self.missed.emit(book, why)
+        left, self.batch = self.batch, {}
+        if self._why != "stopped":
+            for books in left.values():
+                for b in books:
+                    self.missed.emit(b, self._why)
+        self.changed.emit()
         self._next()
-
-
-def _last_line(text: str) -> str:
-    lines = [x.strip() for x in text.splitlines() if x.strip()]
-    return lines[-1][:200] if lines else ""

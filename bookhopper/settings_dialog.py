@@ -119,8 +119,9 @@ class SettingsDialog(QDialog):
         self.lookup_titles = QCheckBox("Look up titles that are only an Amazon ID on Amazon "
                                        "(Calibre's metadata download)")
         self.lookup_titles.setChecked(self.s.lookup_titles)
-        self.lookup_titles.setToolTip("Runs fetch-ebook-metadata -I amazon:<ASIN> with Calibre's "
-                                      "Amazon.com source, which searches amazon.com.")
+        self.lookup_titles.setToolTip("Uses Calibre's Amazon.com metadata source, which searches "
+                                      "amazon.com. All books are looked up in one Calibre process, "
+                                      "and found titles are remembered.")
         f.addRow("", self.lookup_titles)
         col.addWidget(g)
 

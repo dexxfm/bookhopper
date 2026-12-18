@@ -5,27 +5,23 @@ from bookhopper import calibre
 from bookhopper.models import DONE
 from tests.test_gui import make_window, wait_until
 
-OPF = """Searching...
-<?xml version='1.0' encoding='utf-8'?>
-<package xmlns="http://www.idpf.org/2007/opf" unique-identifier="uuid_id" version="2.0">
-  <metadata xmlns:dc="http://purl.org/dc/elements/1.1/" xmlns:opf="http://www.idpf.org/2007/opf">
-    <dc:identifier opf:scheme="calibre" id="calibre_id">1</dc:identifier>
-    <dc:title>Dune</dc:title>
-    <dc:creator opf:file-as="Herbert, Frank" opf:role="aut">Frank Herbert</dc:creator>
-    <dc:creator opf:role="trl">Not An Author</dc:creator>
-    <dc:identifier opf:scheme="AMAZON">B00B7NPRY8</dc:identifier>
-  </metadata>
-</package>
-"""
+def test_lookup_args_and_lines():
+    args = calibre.lookup_args(["B00LOOK001", "B00NONE001"])
+    assert args[0] == "--run-without-debug" and args[1].endswith("calibre_lookup.py")
+    assert args[2:] == ["B00LOOK001", "B00NONE001"]
+    line = 'BOOKHOPPER {"asin": "B1", "title": " Dune ", "authors": ["Frank Herbert", " "]}'
+    assert calibre.parse_lookup_line(line) == {"asin": "B1", "title": "Dune", "authors": ["Frank Herbert"]}
+    assert calibre.parse_lookup_line('BOOKHOPPER {"asin": "B1", "error": "blocked"}') == {
+        "asin": "B1", "error": "blocked"}
+    assert calibre.parse_lookup_line('BOOKHOPPER {"asin": "B1"}')["error"] == "No results found"
+    for junk in ("", "Server: auto", "BOOKHOPPER {broken", 'BOOKHOPPER {"title": "x"}', "BOOKHOPPER []"):
+        assert calibre.parse_lookup_line(junk) is None
 
 
-def test_lookup_args_and_opf():
-    assert calibre.lookup_args("B00B7NPRY8") == [
-        "-I", "amazon:B00B7NPRY8", "-p", "Amazon.com", "-o", "-d", "30"]
-    assert calibre.parse_opf(OPF) == {"title": "Dune", "authors": ["Frank Herbert"]}
-    assert calibre.parse_opf("No results found") == {}
-    assert calibre.parse_opf("<package><broken") == {}
-    assert calibre.parse_opf(OPF.replace(">Dune<", ">Unknown<")) == {}
+def test_why_not():
+    from bookhopper.calibre_lookup import why_not
+    assert why_not("Server: auto\nSearching Amazon for: B1\n") == "No results found"
+    assert why_not("Server: auto\nFailed to use a browser: gone\nDone\n") == "Failed to use a browser: gone"
 
 
 def kindle(tmp_path, *asins):
@@ -40,8 +36,10 @@ def logged(w) -> str:
     return w.log_view.toPlainText()
 
 
-def test_scan_looks_up_books_that_only_have_their_id(app, tmp_path):
-    kindle(tmp_path, "B00LOOK001", "B00NONE001")
+def test_scan_looks_up_books_that_only_have_their_id(app, tmp_path, monkeypatch):
+    runs = tmp_path / "runs.txt"
+    monkeypatch.setenv("BOOKHOPPER_FAKE_RUNS", str(runs))
+    kindle(tmp_path, "B00LOOK001", "B00NONE001", "B00BLOCK01")
     w = make_window(tmp_path)
     w.scan()
     by = {b.asin: b for b in w.model.books}
@@ -52,17 +50,29 @@ def test_scan_looks_up_books_that_only_have_their_id(app, tmp_path):
     assert none.title == "B00NONE001" and none.title_unknown
     log = logged(w)
     assert "Kindle library list:" in log
-    assert "looking up 2 titles on Amazon" in log
+    assert "looking up 3 titles on Amazon" in log
+    assert "B00BLOCK01: no title found on Amazon (Amazon is asking for a sign in" in log
+    # All three in one Calibre process, so its browser starts once.
+    assert len(runs.read_text().splitlines()) == 1
     assert "B00LOOK001 → The Looked-Up Book by Ada Lookup & Bo Second" in log
     assert "B00NONE001: no title found on Amazon (No results found)" in log
     # Running it imports under the looked-up title.
-    w.model.set_checked([none], False)
+    w.model.set_checked([none, by["B00BLOCK01"]], False)
     w.run_checked()
     wait_until(lambda: not w.manager.running)
     assert look.status == DONE, look.message
     db = json.loads((tmp_path / "lib" / "db.json").read_text())
     rec = db["books"][str(look.book_id)]
     assert (rec["title"], rec["authors"]) == ("The Looked-Up Book", "Ada Lookup & Bo Second")
+    w.close()
+
+    # A new window remembers the title: no second lookup for it.
+    w2 = make_window(tmp_path)
+    w2.add_paths([tmp_path / "kindle" / "B00LOOK001_EBOK"])
+    assert w2.model.books[0].title == "The Looked-Up Book"
+    assert "1 title from earlier Amazon lookups" in logged(w2)
+    assert not w2.lookup.busy
+    w2.close()
 
 
 def test_lookup_can_be_turned_off_and_run_from_the_menu(app, tmp_path):
@@ -76,7 +86,25 @@ def test_lookup_can_be_turned_off_and_run_from_the_menu(app, tmp_path):
     wait_until(lambda: not w.lookup.busy)
     assert book.title == "The Looked-Up Book"
     # Without Calibre's tool it says so instead.
-    w.tools["fetch-ebook-metadata"] = None
+    w.tools["calibre-debug"] = None
     w.look_up([book])
-    assert "fetch-ebook-metadata wasn't found" in logged(w)
+    assert "calibre-debug wasn't found" in logged(w)
     w.close()
+
+
+def test_books_without_an_answer_are_missed_when_calibre_stops(app, tmp_path):
+    from bookhopper.lookup import TitleLookup
+    from bookhopper.models import Book
+    lk = TitleLookup()
+    missed = []
+    lk.missed.connect(lambda b, why: missed.append((b.asin, why)))
+    books = [Book(path=tmp_path / f"{a}.azw", title=a, source_fmt="AZW", asin=a)
+             for a in ("B00LOOK001", "B00NONE001")]
+    lk.add(books, str(tmp_path / "no-such-calibre-debug"))
+    wait_until(lambda: not lk.busy)
+    assert [a for a, _ in missed] == ["B00LOOK001", "B00NONE001"]
+    assert "couldn't start" in missed[0][1]
+    # The same book twice is queued once.
+    lk2 = TitleLookup()
+    assert lk2.add([books[0], books[0]], str(tmp_path / "nothing")) == 1
+    wait_until(lambda: not lk2.busy)
