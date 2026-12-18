@@ -19,7 +19,7 @@ build-backend = "setuptools.build_meta"
 packages = ["bookhopper"]
 
 [tool.setuptools.package-data]
-bookhopper = ["assets/*.svg"]
+bookhopper = ["assets/*.svg", "assets/*.ico", "assets/icons/*.png"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

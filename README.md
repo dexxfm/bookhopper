@@ -1,3 +1,5 @@
+<img src="bookhopper/assets/icons/bookhopper-128.png" alt="Bookhopper icon: a book hopping from one box to the next" width="96" align="right">
+
 # Bookhopper
 
 A PySide6 desktop app that takes books downloaded with Kindle for PC/Mac, runs them through
@@ -232,6 +234,20 @@ How work flows:
 3. The pull request says `Closes #3`, so merging it closes the issue and ticks it off in the tracker.
 4. Pull requests are reviewed and merged by the maintainer; nothing is pushed straight to `main`.
 
+## The icon
+
+A book hopping from one box to the next. `bookhopper/assets/bookhopper.svg` is used from 32 px up,
+and `bookhopper-small.svg` (a bigger book and box, without the trail) at 16-24 px, where the trail
+would only blur. The app uses it for its window and taskbar icon, the toolbar and About.
+After changing an SVG, rebuild the PNGs (`assets/icons/`) and the Windows `.ico` (16-256 px, for
+the exe and the installer):
+
+```bash
+python scripts/build_icons.py
+```
+
+A test fails if the committed PNGs or the `.ico` no longer match the SVGs.
+
 ## Layout
 
 ```
@@ -251,8 +267,11 @@ bookhopper/
   main_window.py      the window
   settings_dialog.py  settings
   theme.py            dark theme
+  icon.py             the icon: which SVG for which size, the QIcon the app uses
+  assets/             bookhopper.svg, bookhopper-small.svg, bookhopper.ico, icons/*.png
 scripts/
   release_tracker.py  rebuilds the release tracker issue
+  build_icons.py      draws the icon's PNGs and .ico from its SVGs
 .github/              issue and PR templates, the release tracker workflow
 calibre-plugin/
   cbz_output/         the CBZ Output Calibre plugin (widget.py is its Convert-dialog page)
@@ -261,6 +280,7 @@ tests/
   test_core.py        parsing, detection and every pipeline path with fake results
   test_plugin.py      the plugin's name, format and options page, and the zip build
   test_dedrm.py       DeDRM tools folders, the archiver command, DeDRM's extra key file
+  test_icon.py        the icon's SVGs, that its PNGs and .ico are current, window and About
   test_kfxmeta.py     KFX titles: Ion metadata, containers, .kfx-zip, Kindle's library list
   test_lookup.py      looking titles up by ASIN: one process, remembered titles, setting and menu
   test_kindle.py      finding Kindle folders, their order and labels

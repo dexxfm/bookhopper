@@ -34,6 +34,8 @@ QToolBar QToolButton, QPushButton {{
 }}
 QToolBar QToolButton:hover, QPushButton:hover {{ background: #262A33; }}
 QToolBar QToolButton:disabled, QPushButton:disabled {{ color: #5C6370; }}
+QToolBar QToolButton#brand {{ background: transparent; border: none; color: {TEXT}; font-size: 15px; font-weight: 700; padding: 2px 10px 2px 2px; }}
+QToolBar QToolButton#brand:hover {{ background: #262A33; }}
 QPushButton#primary, QToolButton#primary {{ background: {ACCENT}; border-color: {ACCENT}; color: #0B1220; font-weight: 600; }}
 QPushButton#primary:hover, QToolButton#primary:hover {{ background: #79AEFF; }}
 QComboBox, QLineEdit, QSpinBox, QDoubleSpinBox {{
