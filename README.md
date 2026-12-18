@@ -142,6 +142,20 @@ several books from the right-click menu, and give a book its own CBZ options the
 `calibredb` calls on the same library run one at a time; conversions run in parallel ("Books at
 once" in Settings).
 
+## Releases and issues
+
+Planned work is tracked in the [release tracker](https://github.com/dexxfm/bookhopper/issues/7):
+each release is a milestone, and the tracker lists its issues, how many are done, and the pull
+requests working on them. It's rebuilt by a GitHub Action (`.github/workflows/release-tracker.yml`)
+whenever an issue, pull request or milestone changes; `python scripts/release_tracker.py --print`
+shows the same thing locally.
+
+How work flows:
+1. Anything new gets an issue (Feature or Bug template), and a milestone once it's planned.
+2. Work happens on a branch. Commit messages name the issue (`Refs #3`).
+3. The pull request says `Closes #3`, so merging it closes the issue and ticks it off in the tracker.
+4. Pull requests are reviewed and merged by the maintainer; nothing is pushed straight to `main`.
+
 ## Layout
 
 ```
@@ -156,6 +170,9 @@ bookhopper/
   main_window.py      the window
   settings_dialog.py  settings
   theme.py            dark theme
+scripts/
+  release_tracker.py  rebuilds the release tracker issue
+.github/              issue and PR templates, the release tracker workflow
 calibre-plugin/
   cbz_output/         the CBZ Output Calibre plugin (widget.py is its Convert-dialog page)
   build.py            packs it into dist/CBZ Output.zip
@@ -164,6 +181,7 @@ tests/
   test_plugin.py      the plugin's name, format and options page, and the zip build
   test_plugins.py     finding plugin zips (Calibre2, Portable, Downloads, settings folder)
   test_real_calibre.py  the whole pipeline on a real Calibre (skipped if it isn't installed)
+  test_release_tracker.py  the tracker issue's layout
   test_gui.py         the real window and QProcess pipeline against fake Calibre tools
   fakebin/            stand-ins for calibredb, ebook-convert, ebook-meta, calibre-customize
 ```
