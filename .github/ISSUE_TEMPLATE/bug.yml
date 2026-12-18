@@ -1,0 +1,22 @@
+name: Bug
+description: Something Bookhopper does wrong
+labels: [bug]
+body:
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened?
+      description: What you did, what you expected, and what happened instead.
+    validations:
+      required: true
+  - type: textarea
+    id: log
+    attributes:
+      label: Log
+      description: The lines from Bookhopper's log around the problem (Copy in the log panel).
+      render: text
+  - type: input
+    id: versions
+    attributes:
+      label: Versions
+      description: Windows version, Calibre version, and the DeDRM / KFX Input / CBZ Output versions from Settings.

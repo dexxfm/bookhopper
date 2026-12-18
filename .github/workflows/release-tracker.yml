@@ -1,0 +1,32 @@
+name: Release tracker
+
+# Rebuilds the "Release tracker" issue whenever an issue, pull request or milestone changes.
+on:
+  issues:
+    types: [opened, edited, closed, reopened, deleted, transferred, labeled, unlabeled, milestoned, demilestoned]
+  pull_request:
+    types: [opened, edited, closed, reopened, ready_for_review, converted_to_draft]
+  milestone:
+    types: [created, edited, opened, closed, deleted]
+  workflow_dispatch:
+
+permissions:
+  issues: write
+  pull-requests: read
+  contents: read
+
+concurrency:
+  group: release-tracker
+  cancel-in-progress: false
+
+jobs:
+  update:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: scripts
+      - name: Rebuild the tracker issue
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 scripts/release_tracker.py --repo "${{ github.repository }}"

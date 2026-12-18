@@ -1,0 +1,23 @@
+name: Feature
+description: Something Bookhopper should do
+labels: [enhancement]
+body:
+  - type: textarea
+    id: what
+    attributes:
+      label: What should it do?
+      description: What you want, and what it's for.
+    validations:
+      required: true
+  - type: textarea
+    id: done
+    attributes:
+      label: Done when
+      description: A checklist of what has to be true. Each line becomes a box to tick.
+      value: |
+        - [ ] 
+  - type: dropdown
+    id: area
+    attributes:
+      label: Area
+      options: [DeDRM, Import and scanning, Conversion, CBZ Output plugin, Main window / Settings, Windows packaging, Other]
