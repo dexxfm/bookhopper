@@ -50,7 +50,7 @@ def test_full_run(app, tmp_path):
     w.scan()
     assert len(w.model.books) == 3
     assert w.a_run.text().endswith("(3)")
-    w.run_all()
+    w.run_checked()
     wait_until(lambda: not w.manager.running)
 
     by = {b.asin: b for b in w.model.books}
@@ -78,7 +78,7 @@ def test_library_open_in_calibre(app, tmp_path):
     (tmp_path / "lib" / "LOCK").write_text("")
     w = make_window(tmp_path)
     w.scan()
-    w.run_all()
+    w.run_checked()
     wait_until(lambda: not w.manager.running)
     assert {b.status for b in w.model.books} == {"attention"}
     assert "Close Calibre" in w.model.books[0].message
@@ -89,7 +89,7 @@ def test_stop(app, tmp_path):
     kindle_folder(tmp_path)
     w = make_window(tmp_path, workers=1)
     w.scan()
-    w.run_all()
+    w.run_checked()
     wait_until(lambda: any(b.status == "running" for b in w.model.books))
     w.manager.stop()
     wait_until(lambda: not w.manager.running)
@@ -106,7 +106,7 @@ def test_screenshot(app, tmp_path):
     w.show()
     wait_until(lambda: w.plugins["cbz"] is True)
     w.scan()
-    w.run_all()
+    w.run_checked()
     wait_until(lambda: not w.manager.running)
     w.table.selectRow(0)
     app.processEvents()
@@ -207,6 +207,7 @@ def test_cbz_controls_in_settings(app, tmp_path):
 def test_per_book_cbz_options(app, tmp_path):
     from PySide6.QtCore import Qt
     from bookhopper.main_window import CUSTOM
+    from bookhopper.queue_model import OUTPUT
     kindle_folder(tmp_path)
     w = make_window(tmp_path, cbz_image_format="jpeg", cbz_max_height=2400)
     w.scan()
@@ -229,7 +230,7 @@ def test_per_book_cbz_options(app, tmp_path):
     assert w.i_cbz_flags.text() == "--cbz-image-format jpeg --cbz-max-height 2400 --cbz-grayscale"
     assert w.settings.cbz_grayscale is False                 # Settings untouched
     row = w.model.books.index(nemo)
-    out = w.model.index(row, 5)
+    out = w.model.index(row, OUTPUT)
     assert w.model.data(out) == "CBZ*"
     assert "--cbz-grayscale" in w.model.data(out, Qt.ToolTipRole)
 
@@ -260,4 +261,63 @@ def test_per_book_cbz_options(app, tmp_path):
         w.table.selectRow(row)
         app.processEvents()
         w.grab().save(shot)
+    w.close()
+
+
+def test_checkboxes_choose_what_runs(app, tmp_path):
+    from PySide6.QtCore import Qt
+    from PySide6.QtWidgets import QPushButton
+    from bookhopper.queue_model import CHECK
+    kindle_folder(tmp_path)
+    w = make_window(tmp_path)
+    wait_until(lambda: w.plugins["cbz"] is True)
+    w.scan()
+    by = {b.asin: b for b in w.model.books}
+    nemo, moby, drac = by["B00NEMO001"], by["B00MOBY001"], by["B00DRAC001"]
+    m, header = w.model, w.table.horizontalHeader()
+
+    # New books come in checked; the per-book Run button is gone.
+    assert m.check_state() == Qt.Checked and w.a_run.text().endswith("(3)")
+    assert not [b for b in w.findChildren(QPushButton) if b.text() in ("Run this book", "Run again")]
+
+    # Select all in the header: all off, then all on.
+    header.sectionClicked.emit(CHECK)
+    assert m.check_state() == Qt.Unchecked and not w.a_run.isEnabled()
+    assert "0 of 3 checked" in w.summary.text()
+    header.sectionClicked.emit(CHECK)
+    assert m.check_state() == Qt.Checked
+
+    # Unticking a row (as a click would) leaves the header partly checked.
+    row = m.books.index(drac)
+    assert m.setData(m.index(row, CHECK), Qt.Unchecked, Qt.CheckStateRole)
+    assert m.check_state() == Qt.PartiallyChecked and w.a_run.text().endswith("(2)")
+    # A partly checked header checks everything.
+    header.sectionClicked.emit(CHECK)
+    assert drac.checked
+    m.set_checked([drac], False)
+
+    # Space toggles the selected rows.
+    w.table.selectRow(m.books.index(moby))
+    w.toggle_selected()
+    assert not moby.checked and w.a_run.text().endswith("(1)")
+    w.toggle_selected()
+    assert moby.checked
+
+    shot = os.environ.get("BOOKHOPPER_CHECK_SHOT")
+    if shot:
+        w.resize(1280, 760)
+        w.show()
+        app.processEvents()
+        w.grab().save(shot)
+
+    # Run pipeline runs only the checked books; finished ones are unticked.
+    w.run_checked()
+    wait_until(lambda: not w.manager.running)
+    assert nemo.status == "done" and moby.status == "done"
+    assert drac.status == "queued" and drac.message == ""
+    assert not nemo.checked and not moby.checked and not w.a_run.isEnabled()
+
+    # Ticking a finished book runs it again.
+    m.set_checked([moby], True)
+    assert w.to_run() == [moby]
     w.close()

@@ -27,6 +27,7 @@ class Book:
     cbz_options: dict | None = None  # this book's own CBZ options (None = use Settings')
     output_fmt: str = ""            # what this run produced / will produce
     status: str = QUEUED
+    checked: bool = True            # ticked in the queue: Run pipeline runs the checked books
     message: str = ""
     progress: int = 0
     stages: list[str] = field(default_factory=lambda: ["pending"] * len(STAGES))

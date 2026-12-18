@@ -16,12 +16,11 @@ from PySide6.QtWidgets import (QAbstractItemView, QCheckBox, QComboBox, QFileDia
 from . import calibre, detect, plugins, theme
 from .cbz_widget import CbzOptions
 from .config import CBZ_OPTIONS_SINCE, Settings, cbz_args, cbz_values, expand
-from .models import ATTENTION, DONE, FAILED, QUEUED, RUNNING, STAGES, STOPPED, Book
-from .queue_model import STATUS, QueueModel, StatusDelegate
+from .models import ATTENTION, DONE, FAILED, QUEUED, RUNNING, STAGES, Book
+from .queue_model import CHECK, STATUS, TITLE, CheckDelegate, CheckHeader, QueueModel, StatusDelegate
 from .runner import Manager
 from .settings_dialog import SettingsDialog
 
-RUNNABLE = {QUEUED, STOPPED, FAILED, ATTENTION}
 CUSTOM = "cbz-custom"
 OUTPUT_CHOICES = [("Follow setting", ""), ("EPUB", "epub"), ("CBZ", "cbz"),
                   ("CBZ, custom options", CUSTOM)]
@@ -134,7 +133,8 @@ class MainWindow(QMainWindow):
         self.addToolBar(tb)
         a_add = QAction("+  Add files…", self, shortcut=QKeySequence.Open, triggered=self.add_files)
         a_scan = QAction("Scan Kindle folder", self, shortcut="Ctrl+R", triggered=self.scan)
-        self.a_run = QAction("▶  Run pipeline", self, shortcut="Ctrl+Return", triggered=self.run_all)
+        self.a_run = QAction("▶  Run pipeline", self, shortcut="Ctrl+Return", triggered=self.run_checked)
+        self.a_run.setToolTip("Run the checked books")
         self.a_stop = QAction("■  Stop", self, triggered=self.manager.stop, enabled=False)
         for a in (a_add, a_scan, self.a_run, self.a_stop):
             tb.addAction(a)
@@ -229,8 +229,11 @@ class MainWindow(QMainWindow):
         v.addWidget(self.drop)
 
         self.table = QTableView()
+        self.table.setHorizontalHeader(CheckHeader(self.model, self.table))
         self.table.setModel(self.model)
         self.table.setItemDelegateForColumn(STATUS, StatusDelegate(self.table))
+        self.table.setItemDelegateForColumn(CHECK, CheckDelegate(self.table))
+        self.model.checks_changed.connect(self._update_counts)
         self.table.setSelectionBehavior(QAbstractItemView.SelectRows)
         self.table.setSelectionMode(QAbstractItemView.ExtendedSelection)
         self.table.verticalHeader().hide()
@@ -241,8 +244,11 @@ class MainWindow(QMainWindow):
         h.setHighlightSections(False)
         h.setDefaultAlignment(Qt.AlignLeft | Qt.AlignVCenter)
         h.setSectionResizeMode(QHeaderView.Interactive)
-        h.setSectionResizeMode(0, QHeaderView.Stretch)
-        for col, width in zip(range(1, 7), (120, 76, 64, 90, 64, 170)):
+        h.setSectionResizeMode(TITLE, QHeaderView.Stretch)
+        h.setSectionResizeMode(CHECK, QHeaderView.Fixed)
+        self.table.setColumnWidth(CHECK, 40)
+        h.setToolTip("Tick the books to run. The box at the top checks or unchecks them all.")
+        for col, width in zip(range(TITLE + 1, STATUS + 1), (110, 60, 60, 76, 64, 120)):
             self.table.setColumnWidth(col, width)
         self.table.selectionModel().currentRowChanged.connect(
             lambda cur, _prev: self._show_book(self._book_at(cur.row())))
@@ -250,6 +256,9 @@ class MainWindow(QMainWindow):
         self.table.customContextMenuRequested.connect(self._table_menu)
         del_act = QAction(self.table, shortcut=QKeySequence.Delete, triggered=self.remove_selected)
         self.table.addAction(del_act)
+        space = QAction(self.table, shortcut=QKeySequence(Qt.Key_Space), triggered=self.toggle_selected)
+        space.setShortcutContext(Qt.WidgetShortcut)
+        self.table.addAction(space)
         v.addWidget(self.table, 3)
 
         head = QHBoxLayout()
@@ -355,10 +364,8 @@ class MainWindow(QMainWindow):
         btns = QHBoxLayout()
         self.i_show = QPushButton("Show in folder")
         self.i_show.clicked.connect(self._show_in_folder)
-        self.i_retry = QPushButton("Run this book")
-        self.i_retry.clicked.connect(lambda: self.run_books([self.current]) if self.current else None)
-        btns.addWidget(self.i_retry)
         btns.addWidget(self.i_show)
+        btns.addStretch(1)
         v.addLayout(btns)
         v.addStretch(1)
         self.current: Book | None = None
@@ -540,7 +547,7 @@ class MainWindow(QMainWindow):
         for f in found:
             b = book_from(f)
             if b.key in self.done_keys:
-                b.status, b.message = DONE, "Converted before"
+                b.status, b.message, b.checked = DONE, "Converted before", False
             books.append(b)
         n = self.model.add(books)
         if n and not self.table.currentIndex().isValid():
@@ -556,13 +563,23 @@ class MainWindow(QMainWindow):
         self.drop.dropEvent(e)
 
     # ---- running --------------------------------------------------------------
-    def run_all(self):
-        self.run_books([b for b in self.model.books if b.status in RUNNABLE])
+    def to_run(self) -> list[Book]:
+        """Checked books that aren't already running or waiting to."""
+        return [b for b in self.model.checked() if b.status != RUNNING and not self.manager.is_busy(b)]
+
+    def run_checked(self):
+        self.run_books(self.to_run())
+
+    def toggle_selected(self):
+        """Space: check the selected books, or uncheck them if they're all checked."""
+        books = [self.model.books[r] for r in self._selected_rows()]
+        if books:
+            self.model.set_checked(books, not all(b.checked for b in books))
 
     def run_books(self, books: list[Book]):
-        books = [b for b in books if b.status != RUNNING]
+        books = [b for b in books if b.status != RUNNING and not self.manager.is_busy(b)]
         if not books:
-            self.log("Nothing to run", "info")
+            self.log("Nothing to run: check the books to run in the queue", "info")
             return
         s = self.settings
         if not (s.remove_drm or s.convert or s.add_to_library):
@@ -594,6 +611,7 @@ class MainWindow(QMainWindow):
         if book.status == DONE:
             self.done_keys.add(book.key)
             self.store.setValue("done", sorted(self.done_keys))
+            self.model.set_checked([book], False)     # so the next run picks up only what's left
         self.model.refresh(book)
         if book is self.current:
             self._show_book(book)
@@ -601,13 +619,15 @@ class MainWindow(QMainWindow):
 
     def _update_counts(self):
         c = self.model.counts()
-        runnable = sum(c.get(s, 0) for s in RUNNABLE)
+        runnable = len(self.to_run())
         self.a_run.setText(f"▶  Run pipeline ({runnable})" if runnable else "▶  Run pipeline")
         self.a_run.setEnabled(runnable > 0)
         self.a_stop.setEnabled(self.manager.running)
         parts = [f"{c.get(k, 0)} {label}" for k, label in
                  [(DONE, "done"), (RUNNING, "running"), (QUEUED, "queued"),
                   (ATTENTION, "need attention"), (FAILED, "failed")] if c.get(k)]
+        if self.model.books:
+            parts.append(f"{len(self.model.checked())} of {len(self.model.books)} checked")
         self.summary.setText(" · ".join(parts) or "Queue is empty")
         self.workers_label.setText(f"Workers: {self.settings.workers}    "
                                    f"Library: {self.settings.library.replace(str(Path.home()), '~')}")
@@ -619,7 +639,7 @@ class MainWindow(QMainWindow):
     def _show_book(self, b: Book | None):
         self.current = b
         enabled = b is not None
-        for w in (self.i_fmt, self.i_show, self.i_retry):
+        for w in (self.i_fmt, self.i_show):
             w.setEnabled(enabled)
         if b is None:
             self.i_cbz_box.hide()
@@ -667,8 +687,6 @@ class MainWindow(QMainWindow):
             self.i_cbz.set_values(b.cbz_options)
             self._showing = False
             self._show_cbz_flags(b)
-        self.i_retry.setEnabled(b.status != RUNNING)
-        self.i_retry.setText("Run again" if b.status in (DONE, FAILED, ATTENTION) else "Run this book")
         self.i_out.setText(f"→ {b.output_path}" if b.output_path else "")
         self.i_show.setEnabled(bool(b.output_path) or b.path.exists())
         color = theme.STATUS_COLORS.get(b.status, theme.MUTED)
@@ -712,7 +730,10 @@ class MainWindow(QMainWindow):
             return
         books = [self.model.books[r] for r in rows]
         m = QMenu(self)
-        m.addAction(f"Run {len(books)} selected", lambda: self.run_books(books))
+        n = f"{len(books)} selected" if len(books) > 1 else "this book"
+        m.addAction(f"Check {n}", lambda: self.model.set_checked(books, True))
+        m.addAction(f"Uncheck {n}", lambda: self.model.set_checked(books, False))
+        m.addSeparator()
         fmt = m.addMenu("Output as")
         for text, val in OUTPUT_CHOICES[:3]:
             fmt.addAction(text, lambda v=val: self._set_override(books, v))

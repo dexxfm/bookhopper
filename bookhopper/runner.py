@@ -249,6 +249,10 @@ class Manager(QObject):
             self._scratch = tempfile.TemporaryDirectory(prefix="bookhopper-scratch-")
         return str(Path(self._scratch.name) / "library")
 
+    def is_busy(self, book: Book) -> bool:
+        """Running now, or waiting for a free worker."""
+        return book.key in self.jobs or any(p.key == book.key for p in self.pending)
+
     def run(self, books: list[Book], settings: Settings, tools: dict):
         self.settings, self.tools = settings, tools
         for b in books:
